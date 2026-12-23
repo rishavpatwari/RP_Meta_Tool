@@ -101,3 +101,62 @@ describe('AI copy', () => {
     expect(out.filter(d => d.language === 'Hindi').every(d => d.backTranslation)).toBe(true);
   });
 });
+
+import { GeminiWriter, geminiSchema, writerKind, copySchema } from '@/lib/ai/copywriter';
+import { z } from 'zod';
+
+function fakeGemini(responses: unknown[]) {
+  const calls: Record<string, unknown>[] = [];
+  const client = {
+    models: {
+      generateContent: async (params: Record<string, unknown>) => {
+        calls.push(params);
+        return responses.shift();
+      }
+    }
+  } as unknown as ConstructorParameters<typeof GeminiWriter>[0];
+  return { client, calls };
+}
+
+const geminiDrafts = { drafts: good.parsed_output.drafts.map(d => ({ ...d, cta: 'ORDER_NOW', backTranslation: d.backTranslation ?? '' })) };
+const geminiGood = { text: JSON.stringify(geminiDrafts), candidates: [{ finishReason: 'STOP' }] };
+
+describe('Gemini on Vertex AI', () => {
+  it('is picked by AI_PROVIDER=gemini only when a project is set', () => {
+    expect(writerKind({ AI_PROVIDER: 'gemini', GOOGLE_CLOUD_PROJECT: 'rp-meta-tool-2026' })).toBe('gemini');
+    expect(writerKind({ AI_PROVIDER: 'gemini' })).toBe('demo');
+    expect(writerKind({ ANTHROPIC_API_KEY: 'x' })).toBe('claude');
+    expect(writerKind({})).toBe('demo');
+  });
+
+  it('sends the same rules with a JSON schema Gemini accepts', async () => {
+    const { client, calls } = fakeGemini([geminiGood]);
+    const out = await new GeminiWriter(client).writeCopy(req);
+    expect(out).toHaveLength(2);
+    expect(out[1].backTranslation).toContain('Karela');
+    const call = calls[0] as { model: string; contents: string; config: { systemInstruction: string; responseMimeType: string; responseJsonSchema: unknown } };
+    expect(call.model).toBe('gemini-3.8-flash');
+    expect(call.config.systemInstruction).toContain('Do not invent other health claims');
+    expect(call.config.responseMimeType).toBe('application/json');
+    expect(JSON.stringify(call.config.responseJsonSchema)).not.toContain('null');
+    expect(call.contents).toContain('Supports healthy sugar levels');
+  });
+
+  it('retries once on broken JSON, then gives up with a plain message', async () => {
+    const ok = fakeGemini([{ text: '{not json', candidates: [{ finishReason: 'STOP' }] }, geminiGood]);
+    expect(await new GeminiWriter(ok.client).writeCopy(req)).toHaveLength(2);
+    const bad = fakeGemini([{ text: '{}', candidates: [{ finishReason: 'STOP' }] }, { text: '{}', candidates: [{ finishReason: 'STOP' }] }]);
+    await expect(new GeminiWriter(bad.client).writeCopy(req)).rejects.toThrow(/wrong shape/);
+  });
+
+  it('explains a safety block instead of saving anything', async () => {
+    const { client } = fakeGemini([{ text: '', candidates: [{ finishReason: 'SAFETY' }] }]);
+    await expect(new GeminiWriter(client).writeCopy(req)).rejects.toThrow(/declined/);
+  });
+
+  it('turns nullable types into plain ones', () => {
+    const js = z.toJSONSchema(copySchema);
+    expect(JSON.stringify(js)).toContain('"null"');
+    expect(JSON.stringify(geminiSchema(js))).not.toContain('"null"');
+  });
+});

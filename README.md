@@ -105,7 +105,13 @@ The Products tab has **Draft copy and images for products marked Advertise**, wh
 
 Everything lands as a **Draft** for review. Nothing is sent to Meta.
 
-Without `ANTHROPIC_API_KEY` the copy is clearly labelled demo wording, so the screens work before a key exists. With it, drafts come from `claude-opus-5-6` at medium effort (`AI_MODEL`, `AI_EFFORT` change that); if Claude declines a request, the API retries it on another Claude model. Get a key at platform.claude.com (API keys) and store it in Secret Manager, as in [docs/DEPLOY-GCP.md](docs/DEPLOY-GCP.md). Expect roughly 10 to 20 US cents per product each time drafts are written. The default model needs the Anthropic organization to keep request data for 30 days (the standard setting).
+**Who writes the copy** is set by `AI_PROVIDER`:
+
+- `gemini`: Gemini on Vertex AI in the app's own Google Cloud project (`GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION`, default `global`; `GEMINI_MODEL`, default `gemini-3.8-flash`). No key: Cloud Run's service account signs in. Setup is step 9b of [docs/DEPLOY-GCP.md](docs/DEPLOY-GCP.md).
+- `claude`: Claude through the Anthropic API with `ANTHROPIC_API_KEY` (`AI_MODEL`, default `claude-opus-5-6`).
+- not set or not configured: clearly labelled demo wording, so the screens work before either is set up.
+
+Both models get the same rules, schema and clean-up.
 
 Images need the Noto fonts; the Docker image installs `fonts-noto-core`. For local work, install the Noto Sans and Noto Sans Devanagari fonts.
 

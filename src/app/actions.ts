@@ -33,6 +33,7 @@ import { newRow } from '@/lib/launch/plan';
 import { buildLaunch, validateLaunch } from '@/lib/launch/run';
 import { generateCopy, generateForCatalog, generateImages, suggestProductFields } from '@/lib/services/generate';
 import { LAYOUT_KEYS, SIZE_KEYS, type LayoutKey, type SizeKey } from '@/lib/creative/templates';
+import { writerLabel } from '@/lib/ai/copywriter';
 
 /** Splits a textarea into a clean list: one item per line (commas also split for short lists). */
 function lines(v: FormDataEntryValue | null, allowCommas = false): string[] {
@@ -582,7 +583,7 @@ export async function generateCopyAction(formData: FormData) {
       },
       user.id
     );
-    msg = r.writer === 'claude' ? `Claude wrote ${r.added} drafts. They are on the Review tab.` : `Added ${r.added} demo drafts (sample wording; set ANTHROPIC_API_KEY on the server for real drafts)`;
+    msg = r.writer !== 'demo' ? `${writerLabel(r.writer)} wrote ${r.added} drafts. They are on the Review tab.` : `Added ${r.added} demo drafts (sample wording; turn on Gemini in the deploy settings for real drafts)`;
   } catch (err) {
     back(path, (err as Error).message, 'err');
   }

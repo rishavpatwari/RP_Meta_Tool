@@ -158,19 +158,22 @@ This runs every night at 2:30 AM India time.
 
 Optional, for changes within minutes: in the Shopify app, subscribe to the `products/create`, `products/update` and `products/delete` webhooks, sent to `SERVICE-URL/api/shopify/webhook/akshayaveda`. They are signed with the app's client secret, which the tool already has.
 
-## 9b. Optional: AI ad copy
+## 9b. AI ad copy with Gemini on Vertex AI
 
-Without this the app writes clearly labelled demo copy. To have Claude write real drafts:
-
-1. At <https://platform.claude.com>, sign in, add billing, and create an API key under **API keys**.
-2. Store it and hand it to the app:
+Gemini runs inside this same project and bill, and the app signs in as its own service account, so there is no key to type. Without these steps the app writes clearly labelled demo copy.
 
 ```bash
-read -s -p "Claude API key: " X; echo; printf "%s" "$X" | gcloud secrets create ANTHROPIC_API_KEY --data-file=-; unset X
-gcloud run services update rp-meta-tool --region=$REGION --update-secrets=ANTHROPIC_API_KEY=ANTHROPIC_API_KEY:latest
+gcloud services enable aiplatform.googleapis.com
+gcloud projects add-iam-policy-binding $PROJECT_ID --member=serviceAccount:$RUN_SA --role=roles/aiplatform.user
+gcloud run services update rp-meta-tool --region=$REGION \
+  --update-env-vars=AI_PROVIDER=gemini,GOOGLE_CLOUD_PROJECT=$PROJECT_ID,GOOGLE_CLOUD_LOCATION=global
 ```
 
-The default model, Claude Opus 5.6, needs the Anthropic organization to keep request data for 30 days (the standard setting). Expect roughly 10 to 20 US cents per product each time drafts are written.
+- The model is `gemini-3.8-flash`. To change it, add `GEMINI_MODEL=...` to the same line. `AI_EFFORT` (`low`, `medium`, `high`) sets how hard it thinks; the default is `low`.
+- `global` lets Google run the request in any of its regions, which gives the best availability. Set `GOOGLE_CLOUD_LOCATION=asia-south1` instead to keep requests in Mumbai, if the model is offered there.
+- The cost shows on the same bill and counts toward the budget alert.
+
+(Claude can still be used instead: store `ANTHROPIC_API_KEY` in Secret Manager, add it with `--update-secrets`, and set `AI_PROVIDER=claude`.)
 
 ## 10. Later: switch on live Meta (everything still paused)
 
@@ -190,7 +193,14 @@ Start with one ad set and one ad, check it in Ads Manager, and switch it on ther
 
 ## Updating the app later
 
-From Cloud Shell, in the `RP_Meta_Tool` folder: `git pull` and run the `gcloud run deploy` command from step 7 again.
+From Cloud Shell, in the `RP_Meta_Tool` folder:
+
+```bash
+git pull
+gcloud run deploy rp-meta-tool --source . --region=$REGION
+```
+
+This keeps every setting and key already on the service. Don't rerun the full step 7 command for an update: its `--set-env-vars` and `--set-secrets` replace the whole list, which would drop anything added later, such as the Gemini settings.
 
 ## Limits to know
 

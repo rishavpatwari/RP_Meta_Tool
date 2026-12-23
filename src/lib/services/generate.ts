@@ -43,7 +43,7 @@ export async function generateCopy(brand: Brand, productId: string, opts: CopyOp
   if (draftCount(req) > MAX_DRAFTS_PER_REQUEST) throw new Error(`That asks for ${draftCount(req)} drafts. Pick fewer languages or angles (${MAX_DRAFTS_PER_REQUEST} at most at once).`);
   const writer = copyWriter();
   const drafts = await writer.writeCopy(req);
-  const source = writer.kind === 'claude' ? 'ai' : 'ai-demo';
+  const source = writer.kind === 'demo' ? 'ai-demo' : 'ai';
   if (drafts.length) {
     await db.insert(copyVariants).values(
       drafts.map(d => ({

@@ -1,11 +1,15 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { betaStandardSchemaOutputFormat } from '@anthropic-ai/sdk/helpers/beta/standard-schema';
+import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import { z } from 'zod';
 import { CTAS } from '@/lib/constants';
 
 /**
- * AI ad copy. With ANTHROPIC_API_KEY set on the server, Claude writes the drafts;
- * without it a demo writer fills in sample wording so the screens still work.
+ * AI ad copy. AI_PROVIDER picks who writes the drafts:
+ *  - gemini: Gemini on Vertex AI in the app's own Google Cloud project. No key: Cloud Run's
+ *    service account signs in. Needs GOOGLE_CLOUD_PROJECT (and optionally GOOGLE_CLOUD_LOCATION, GEMINI_MODEL).
+ *  - claude: Claude through the Anthropic API, with ANTHROPIC_API_KEY.
+ *  - unset: claude when ANTHROPIC_API_KEY is set, otherwise a demo writer with labelled sample wording.
  * Every draft lands as a DRAFT for a reviewer. Nothing here talks to Meta.
  */
 
@@ -44,8 +48,10 @@ export type CopyDraft = {
 
 export type FieldSuggestion = { heroIngredients: string[]; audienceNotes: string; claimsToTest: string[] };
 
+export type WriterKind = 'claude' | 'gemini' | 'demo';
+
 export interface CopyWriter {
-  readonly kind: 'claude' | 'demo';
+  readonly kind: WriterKind;
   writeCopy(req: CopyRequest): Promise<CopyDraft[]>;
   suggestFields(brandName: string, product: ProductBrief): Promise<FieldSuggestion>;
 }
@@ -57,12 +63,28 @@ export function draftCount(req: Pick<CopyRequest, 'languages' | 'angles' | 'perA
   return req.languages.length * req.angles.length * req.perAngle;
 }
 
+export function writerKind(env: Record<string, string | undefined> = process.env): WriterKind {
+  const p = (env.AI_PROVIDER || '').trim().toLowerCase();
+  if (p === 'gemini') return env.GOOGLE_CLOUD_PROJECT ? 'gemini' : 'demo';
+  if (p === 'claude') return env.ANTHROPIC_API_KEY ? 'claude' : 'demo';
+  if (p === 'demo') return 'demo';
+  return env.ANTHROPIC_API_KEY ? 'claude' : 'demo';
+}
+
 export function aiConfigured(): boolean {
-  return Boolean(process.env.ANTHROPIC_API_KEY);
+  return writerKind() !== 'demo';
+}
+
+/** Short name for screens, e.g. "Gemini". */
+export function writerLabel(kind: WriterKind = writerKind()): string {
+  return kind === 'gemini' ? 'Gemini' : kind === 'claude' ? 'Claude' : 'Demo';
 }
 
 export function copyWriter(): CopyWriter {
-  return aiConfigured() ? new ClaudeWriter() : new DemoWriter();
+  const kind = writerKind();
+  if (kind === 'gemini') return new GeminiWriter();
+  if (kind === 'claude') return new ClaudeWriter();
+  return new DemoWriter();
 }
 
 // ---------------------------------------------------------------- prompts
@@ -167,21 +189,119 @@ export function cleanDrafts(drafts: CopyDraft[], req: CopyRequest): CopyDraft[] 
   return out;
 }
 
+// ---------------------------------------------------------------- shared
+
+const FIELDS_PROMPT = (brandName: string, product: ProductBrief) =>
+  `Brand: ${brandName}\n<product>\nName: ${product.title}\nStore description:\n${product.description.slice(0, 6000) || '(none)'}\n</product>\n\nReturn: heroIngredients (the named ingredients, at most 8), audienceNotes (one or two sentences on who the product is for, from the description), claimsToTest (up to 6 short benefit statements the description itself makes, in plain words).`;
+
+/** Same prompts, schema and clean-up for every model; only the call differs. */
+abstract class StructuredWriter implements CopyWriter {
+  abstract readonly kind: WriterKind;
+  protected abstract ask<T>(system: string, prompt: string, schema: z.ZodType<T>): Promise<T>;
+
+  async writeCopy(req: CopyRequest): Promise<CopyDraft[]> {
+    if (draftCount(req) > MAX_DRAFTS_PER_REQUEST) throw new Error(`Ask for ${MAX_DRAFTS_PER_REQUEST} drafts or fewer at once`);
+    const out = await this.ask(COPY_SYSTEM, copyPrompt(req), copySchema);
+    return cleanDrafts(out.drafts, req);
+  }
+
+  async suggestFields(brandName: string, product: ProductBrief): Promise<FieldSuggestion> {
+    const out = await this.ask(FIELDS_SYSTEM, FIELDS_PROMPT(brandName, product), fieldsSchema);
+    return {
+      heroIngredients: out.heroIngredients.map(s => s.trim()).filter(Boolean).slice(0, 8),
+      audienceNotes: out.audienceNotes.trim().slice(0, 1000),
+      claimsToTest: out.claimsToTest.map(s => s.trim()).filter(Boolean).slice(0, 6)
+    };
+  }
+}
+
+// ---------------------------------------------------------------- Gemini on Vertex AI
+
+type GenAIClient = Pick<GoogleGenAI, 'models'>;
+
+/** Gemini's schema support is narrower than Claude's: send nullable strings as plain strings (an empty string means none). */
+export function geminiSchema(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(geminiSchema);
+  if (!node || typeof node !== 'object') return node;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+    if (k === 'type' && Array.isArray(v)) {
+      const types = v.filter(t => t !== 'null');
+      out.type = types.length === 1 ? types[0] : types;
+    } else out[k] = geminiSchema(v);
+  }
+  return out;
+}
+
+const GEMINI_BLOCKED = new Set(['SAFETY', 'PROHIBITED_CONTENT', 'BLOCKLIST', 'SPII', 'RECITATION']);
+
+export class GeminiWriter extends StructuredWriter {
+  readonly kind = 'gemini' as const;
+  private client: GenAIClient;
+  private model = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
+  private thinking = (process.env.AI_EFFORT || 'low').toUpperCase();
+
+  /** Signs in as the Cloud Run service account (Application Default Credentials); a client can be passed in for tests. */
+  constructor(client?: GenAIClient) {
+    super();
+    this.client =
+      client ??
+      new GoogleGenAI({
+        vertexai: true,
+        project: process.env.GOOGLE_CLOUD_PROJECT,
+        location: process.env.GOOGLE_CLOUD_LOCATION || 'global'
+      });
+  }
+
+  protected async ask<T>(system: string, prompt: string, schema: z.ZodType<T>): Promise<T> {
+    let lastProblem = 'No usable drafts came back. Try again.';
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const res = await this.client.models.generateContent({
+        model: this.model,
+        contents: prompt,
+        config: {
+          systemInstruction: system,
+          responseMimeType: 'application/json',
+          responseJsonSchema: geminiSchema(jsonSchemaOf(schema)),
+          maxOutputTokens: 16000,
+          thinkingConfig: { thinkingLevel: (ThinkingLevel as Record<string, ThinkingLevel>)[this.thinking] ?? ThinkingLevel.LOW }
+        }
+      });
+      if (res.promptFeedback?.blockReason) throw new Error('Gemini declined to write this. Try different notes or claims.');
+      const reason = String(res.candidates?.[0]?.finishReason ?? '');
+      if (GEMINI_BLOCKED.has(reason)) throw new Error('Gemini declined to write this. Try different notes or claims.');
+      if (reason === 'MAX_TOKENS') throw new Error('The answer was too long. Ask for fewer drafts at once.');
+      const text = res.text ?? '';
+      let data: unknown;
+      try {
+        data = JSON.parse(text);
+      } catch {
+        lastProblem = 'Gemini sent back something that was not valid drafts. Try again.';
+        continue;
+      }
+      const parsed = schema.safeParse(data);
+      if (parsed.success) return parsed.data;
+      lastProblem = 'Gemini sent back drafts in the wrong shape. Try again.';
+    }
+    throw new Error(lastProblem);
+  }
+}
+
 // ---------------------------------------------------------------- Claude
 
-export class ClaudeWriter implements CopyWriter {
+export class ClaudeWriter extends StructuredWriter {
   readonly kind = 'claude' as const;
   private client: Anthropic;
   private model = process.env.AI_MODEL || 'claude-opus-5-6';
+  private effort = (process.env.AI_EFFORT || 'medium') as 'low' | 'medium' | 'high';
 
   /** A client can be passed in for tests; normally the SDK reads ANTHROPIC_API_KEY. */
   constructor(client?: Anthropic) {
+    super();
     this.client = client ?? new Anthropic();
   }
 
-  private effort = (process.env.AI_EFFORT || 'medium') as 'low' | 'medium' | 'high';
-
-  private async ask<T>(system: string, prompt: string, schema: z.ZodType<T>): Promise<T> {
+  protected async ask<T>(system: string, prompt: string, schema: z.ZodType<T>): Promise<T> {
     for (let attempt = 1; attempt <= 2; attempt++) {
       const res = await this.client.beta.messages.parse({
         model: this.model,
@@ -202,22 +322,6 @@ export class ClaudeWriter implements CopyWriter {
       return res.parsed_output as T;
     }
     throw new Error('No usable drafts came back. Try again.');
-  }
-
-  async writeCopy(req: CopyRequest): Promise<CopyDraft[]> {
-    if (draftCount(req) > MAX_DRAFTS_PER_REQUEST) throw new Error(`Ask for ${MAX_DRAFTS_PER_REQUEST} drafts or fewer at once`);
-    const out = await this.ask(COPY_SYSTEM, copyPrompt(req), copySchema);
-    return cleanDrafts(out.drafts, req);
-  }
-
-  async suggestFields(brandName: string, product: ProductBrief): Promise<FieldSuggestion> {
-    const prompt = `Brand: ${brandName}\n<product>\nName: ${product.title}\nStore description:\n${product.description.slice(0, 6000) || '(none)'}\n</product>\n\nReturn: heroIngredients (the named ingredients, at most 8), audienceNotes (one or two sentences on who the product is for, from the description), claimsToTest (up to 6 short benefit statements the description itself makes, in plain words).`;
-    const out = await this.ask(FIELDS_SYSTEM, prompt, fieldsSchema);
-    return {
-      heroIngredients: out.heroIngredients.map(s => s.trim()).filter(Boolean).slice(0, 8),
-      audienceNotes: out.audienceNotes.trim().slice(0, 1000),
-      claimsToTest: out.claimsToTest.map(s => s.trim()).filter(Boolean).slice(0, 6)
-    };
   }
 }
 

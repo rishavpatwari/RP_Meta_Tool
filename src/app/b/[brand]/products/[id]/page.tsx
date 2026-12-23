@@ -8,7 +8,7 @@ import { htmlToText } from '@/lib/shopify';
 import { generateCopyAction, generateImagesAction, importShopifyImagesAction, saveProductAdFieldsAction, suggestFieldsAction } from '@/app/actions';
 import { SubmitButton } from '@/components/submit';
 import { ANGLES, CTAS } from '@/lib/constants';
-import { aiConfigured, MAX_DRAFTS_PER_REQUEST } from '@/lib/ai/copywriter';
+import { aiConfigured, MAX_DRAFTS_PER_REQUEST, writerLabel } from '@/lib/ai/copywriter';
 import { LAYOUTS, LAYOUT_KEYS, SIZES, SIZE_KEYS } from '@/lib/creative/templates';
 import { Flash, StatusBadge, money, type SearchParams } from '@/components/ui';
 
@@ -118,7 +118,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
           <div className="panel">
             <h3>Write ad copy with AI</h3>
             <p className="small muted">
-              {ai ? 'Claude writes drafts from the product details above.' : 'Demo mode: sample wording until ANTHROPIC_API_KEY is set on the server.'} Every draft goes to Review; nothing goes to Meta.
+              {ai ? `${writerLabel()} writes drafts from the product details above.` : 'Demo mode: sample wording until Gemini is turned on in the deploy settings.'} Every draft goes to Review; nothing goes to Meta.
             </p>
             <form action={generateCopyAction}>
               <input type="hidden" name="brand" value={brand.slug} />
