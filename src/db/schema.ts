@@ -55,6 +55,8 @@ export const brands = pgTable('brands', {
   colors: jsonb('colors').$type<Record<string, string>>().notNull().default({}),
   /** Extra words this brand wants flagged (warnings only, never blocking). */
   warningWords: text('warning_words').array().notNull().default([]),
+  /** Wastage and scaling thresholds (see lib/rules/wastage.ts); empty = defaults. */
+  adRules: jsonb('ad_rules').$type<Record<string, unknown>>().notNull().default({}),
   active: boolean('active').notNull().default(true),
   createdAt: createdAt(),
   updatedAt: updatedAt()
@@ -76,6 +78,8 @@ export const adAccounts = pgTable('ad_accounts', {
   metaAccountId: text('meta_account_id').notNull().unique(),
   name: text('name').notNull(),
   tokenEnv: text('token_env'),
+  /** Meta action type counted as a purchase for this account, e.g. a custom conversion; empty = Meta's purchase. */
+  purchaseAction: text('purchase_action'),
   notes: text('notes'),
   createdAt: createdAt()
 });

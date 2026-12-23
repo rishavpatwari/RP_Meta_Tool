@@ -1,4 +1,6 @@
-import { MetaError, type AccountCtx, type AdsProvider, type AdSetSpec, type AdSpec, type CampaignSpec, type GeoSpec, type ResolvedInterest } from './types';
+import { MetaError, type AdInsight, type AdsetInsight, type DatePreset, type AccountCtx, type AdsProvider, type AdSetSpec, type AdSpec, type CampaignSpec, type GeoSpec, type ResolvedInterest } from './types';
+
+import { purchasesFrom } from '../rules/wastage';
 
 const API_VERSION = process.env.META_API_VERSION || 'v23.0';
 const BASE = `https://graph.facebook.com/${API_VERSION}`;
@@ -189,5 +191,61 @@ export class LiveProvider implements AdsProvider {
       status: 'PAUSED'
     });
     return { creativeId, adId: String(ad.id) };
+  }
+
+  private async all(acct: AccountCtx, path: string, params: J, maxPages = 10): Promise<J[]> {
+    const out: J[] = [];
+    let after: string | null = null;
+    for (let i = 0; i < maxPages; i++) {
+      const r = (await this.graph(acct, 'GET', path, { ...params, ...(after ? { after } : {}) })) as { data?: J[]; paging?: { cursors?: { after?: string }; next?: string } };
+      out.push(...(r.data ?? []));
+      after = r.paging?.next ? r.paging.cursors?.after ?? null : null;
+      if (!after) break;
+    }
+    return out;
+  }
+
+  async insights(acct: AccountCtx, opts: { datePreset: DatePreset; purchaseAction: string | null }) {
+    const act = `act_${acct.accountId}/insights`;
+    const [adRows, adsetList, today] = await Promise.all([
+      this.all(acct, act, {
+        level: 'ad',
+        date_preset: opts.datePreset,
+        fields: 'ad_id,ad_name,adset_id,adset_name,campaign_name,spend,impressions,inline_link_clicks,inline_link_click_ctr,actions',
+        limit: '500'
+      }),
+      this.all(acct, `act_${acct.accountId}/adsets`, {
+        fields: 'id,name,daily_budget,effective_status',
+        filtering: [{ field: 'effective_status', operator: 'IN', value: ['ACTIVE'] }],
+        limit: '200'
+      }),
+      this.all(acct, act, { level: 'adset', date_preset: 'today', fields: 'adset_id,spend', limit: '500' })
+    ]);
+    const ads: AdInsight[] = adRows.map(r => ({
+      id: String(r.ad_id),
+      name: String(r.ad_name ?? ''),
+      adsetId: String(r.adset_id ?? ''),
+      adsetName: String(r.adset_name ?? ''),
+      campaignName: String(r.campaign_name ?? ''),
+      spend: Number(r.spend) || 0,
+      purchases: purchasesFrom(r.actions as Array<{ action_type: string; value: string }>, opts.purchaseAction),
+      impressions: Number(r.impressions) || 0,
+      linkClicks: Number(r.inline_link_clicks) || 0,
+      ctr: r.inline_link_click_ctr === undefined ? null : Number(r.inline_link_click_ctr)
+    }));
+    const todayBy = new Map(today.map(t => [String(t.adset_id), Number(t.spend) || 0]));
+    const adsets: AdsetInsight[] = adsetList.map(a => {
+      const mine = ads.filter(x => x.adsetId === String(a.id));
+      return {
+        id: String(a.id),
+        name: String(a.name ?? ''),
+        status: String(a.effective_status ?? ''),
+        dailyBudget: a.daily_budget ? Number(a.daily_budget) / 100 : null,
+        spend: mine.reduce((n, x) => n + x.spend, 0),
+        spendToday: todayBy.get(String(a.id)) ?? 0,
+        purchases: mine.reduce((n, x) => n + x.purchases, 0)
+      };
+    });
+    return { ads, adsets };
   }
 }

@@ -2,7 +2,9 @@ import { and, asc, eq, isNull, or } from 'drizzle-orm';
 import { db } from '@/db';
 import { adAccounts, brandAdAccounts, brandMembers, interestGroups, users, BRAND_ROLES } from '@/db/schema';
 import { requireBrand, canEdit } from '@/lib/auth';
-import { addInterestGroupAction, linkAdAccountAction, saveBrandSettingsAction, setMemberAction } from '@/app/actions';
+import { addInterestGroupAction, linkAdAccountAction, saveBrandSettingsAction, saveRulesAction, setMemberAction } from '@/app/actions';
+import { normalizeRules } from '@/lib/rules/wastage';
+import { liveAllowed } from '@/lib/meta';
 import { Flash, type SearchParams } from '@/components/ui';
 import { isShopifyConfigured } from '@/lib/shopify';
 
@@ -27,6 +29,7 @@ export default async function SettingsPage({ params, searchParams }: { params: P
     .orderBy(asc(interestGroups.source), asc(interestGroups.name));
   const tokenSet = isShopifyConfigured({ shopifyDomain: brand.shopifyDomain || 'x', shopifyTokenEnv: brand.shopifyTokenEnv });
   const webhookUrl = `/api/shopify/webhook/${brand.slug}`;
+  const rules = normalizeRules(brand.adRules);
 
   return (
     <>
@@ -75,14 +78,14 @@ export default async function SettingsPage({ params, searchParams }: { params: P
       <div className="two">
         <div className="panel">
           <h3>Meta ad accounts</h3>
-          <p className="small muted">Linked for Phase 2. This tool sends nothing to Meta yet. One account can serve several brands.</p>
+          <p className="small muted">One account can serve several brands. An account is used live only when the server has its token and META_LIVE_ENABLED=1; otherwise launches use the demo account.</p>
           <table>
             <tbody>
               {accounts.map(({ a }) => (
                 <tr key={a.id}>
                   <td className="small">{a.name}</td>
                   <td className="small muted">act_{a.metaAccountId}</td>
-                  <td className="small muted">{a.tokenEnv ?? 'no token name'}</td>
+                  <td className="small muted">{a.tokenEnv ?? 'no token name'} · {liveAllowed(a) ? 'live' : 'demo'}{a.purchaseAction ? ` · purchases: ${a.purchaseAction}` : ''}</td>
                 </tr>
               ))}
               {!accounts.length && <tr><td className="small muted">None linked.</td></tr>}
@@ -96,6 +99,8 @@ export default async function SettingsPage({ params, searchParams }: { params: P
                 <div style={{ flex: 1 }}><label>Name</label><input type="text" name="name" /></div>
                 <div style={{ flex: 1 }}><label>Token name</label><input type="text" name="tokenEnv" placeholder="META_TOKEN_MAIN" /></div>
               </div>
+              <label>Purchase column (optional): Meta action type counted as a purchase, e.g. a custom conversion</label>
+              <input type="text" name="purchaseAction" placeholder="offsite_conversion.custom.123456789" />
               <p><button>Link account</button></p>
             </form>
           )}
@@ -128,6 +133,31 @@ export default async function SettingsPage({ params, searchParams }: { params: P
             </form>
           )}
         </div>
+      </div>
+
+      <div className="panel">
+        <h3>Dashboard rules</h3>
+        <p className="small muted">Used for the Band / Zinda flags and budget hints. They only suggest; nothing is paused or raised by itself.</p>
+        <form action={saveRulesAction}>
+          <input type="hidden" name="brand" value={brand.slug} />
+          <fieldset disabled={!isBrandAdmin} style={{ border: 0, padding: 0, margin: 0 }}>
+            <div className="row">
+              <div style={{ flex: 1 }}><label>Judge after spend (₹)</label><input type="number" name="spendThreshold" defaultValue={rules.spendThreshold} min={0} /></div>
+              <div style={{ flex: 1 }}><label>Band: CTR under (%)</label><input type="number" step="0.01" name="ctrBadBelow" defaultValue={rules.ctrBadBelow} min={0} /></div>
+              <div style={{ flex: 1 }}><label>Zinda: CTR at least (%)</label><input type="number" step="0.01" name="ctrGoodAtLeast" defaultValue={rules.ctrGoodAtLeast} min={0} /></div>
+              <div style={{ flex: 1 }}><label>Zinda: purchases at least</label><input type="number" name="zindaMinPurchases" defaultValue={rules.zindaMinPurchases} min={0} /></div>
+            </div>
+            <div className="row">
+              <div style={{ flex: 1 }}><label>Scale: cost/purchase from (₹)</label><input type="number" name="cppMin" defaultValue={rules.scale.cppMin} min={0} /></div>
+              <div style={{ flex: 1 }}><label>to (₹)</label><input type="number" name="cppMax" defaultValue={rules.scale.cppMax} min={0} /></div>
+              <div style={{ flex: 1 }}><label>Today&apos;s budget spent from (%)</label><input type="number" name="spentPctMin" defaultValue={rules.scale.spentPctMin} min={0} /></div>
+              <div style={{ flex: 1 }}><label>to (%)</label><input type="number" name="spentPctMax" defaultValue={rules.scale.spentPctMax} min={0} /></div>
+              <div style={{ flex: 1 }}><label>Purchases at least</label><input type="number" name="minPurchases" defaultValue={rules.scale.minPurchases} min={0} /></div>
+              <div style={{ flex: 1 }}><label>Raise by (%)</label><input type="number" name="pct" defaultValue={rules.scale.pct} min={0} /></div>
+            </div>
+            {isBrandAdmin && <p><button>Save rules</button></p>}
+          </fieldset>
+        </form>
       </div>
 
       <div className="panel">

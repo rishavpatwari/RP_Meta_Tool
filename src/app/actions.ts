@@ -28,6 +28,7 @@ import { syncBrandCatalog } from '@/lib/services/catalog';
 import { createAsset, importDriveFolder, importShopifyImages } from '@/lib/services/assets';
 import { changeStatus } from '@/lib/services/review';
 import { liveAllowed } from '@/lib/meta';
+import { normalizeRules } from '@/lib/rules/wastage';
 import { newRow } from '@/lib/launch/plan';
 import { buildLaunch, validateLaunch } from '@/lib/launch/run';
 
@@ -332,13 +333,16 @@ export async function linkAdAccountAction(formData: FormData) {
   if (tokenEnv && !/^[A-Z][A-Z0-9_]{2,100}$/.test(tokenEnv)) back(path, 'Token name must be like META_TOKEN_MAIN. Never paste the token itself here.', 'err');
   const [acct] = await db
     .insert(adAccounts)
-    .values({ metaAccountId: metaId, name: str(formData.get('name')) || `act_${metaId}`, tokenEnv: tokenEnv || null })
-    .onConflictDoUpdate({ target: adAccounts.metaAccountId, set: { name: str(formData.get('name')) || `act_${metaId}`, tokenEnv: tokenEnv || null } })
+    .values({ metaAccountId: metaId, name: str(formData.get('name')) || `act_${metaId}`, tokenEnv: tokenEnv || null, purchaseAction: str(formData.get('purchaseAction')) || null })
+    .onConflictDoUpdate({
+      target: adAccounts.metaAccountId,
+      set: { name: str(formData.get('name')) || `act_${metaId}`, tokenEnv: tokenEnv || null, purchaseAction: str(formData.get('purchaseAction')) || null }
+    })
     .returning();
   await db.insert(brandAdAccounts).values({ brandId: brand.id, adAccountId: acct.id }).onConflictDoNothing();
   await audit({ userId: user.id, brandId: brand.id, action: 'ad_account_link', entityType: 'ad_account', entityId: acct.id });
   revalidatePath(path);
-  back(path, 'Ad account linked. Nothing is sent to Meta in this phase.');
+  back(path, 'Ad account saved. Launches use the demo account until live Meta is switched on for it.');
 }
 
 export async function addInterestGroupAction(formData: FormData) {
@@ -519,4 +523,28 @@ export async function launchAction(formData: FormData) {
   }
   revalidatePath(path);
   back(path, op === 'add' ? 'Ad set added' : op.startsWith('remove:') ? 'Ad set removed' : 'Saved');
+}
+
+export async function saveRulesAction(formData: FormData) {
+  const { user, brand, role } = await requireBrand(str(formData.get('brand')));
+  const path = `/b/${brand.slug}/settings`;
+  if (role !== 'admin') back(path, 'Only a brand admin can change the rules', 'err');
+  const rules = normalizeRules({
+    spendThreshold: str(formData.get('spendThreshold')),
+    ctrBadBelow: str(formData.get('ctrBadBelow')),
+    ctrGoodAtLeast: str(formData.get('ctrGoodAtLeast')),
+    zindaMinPurchases: str(formData.get('zindaMinPurchases')),
+    scale: {
+      cppMin: str(formData.get('cppMin')),
+      cppMax: str(formData.get('cppMax')),
+      spentPctMin: str(formData.get('spentPctMin')),
+      spentPctMax: str(formData.get('spentPctMax')),
+      minPurchases: str(formData.get('minPurchases')),
+      pct: str(formData.get('pct'))
+    }
+  });
+  await db.update(brands).set({ adRules: rules, updatedAt: new Date() }).where(eq(brands.id, brand.id));
+  await audit({ userId: user.id, brandId: brand.id, action: 'ad_rules', entityType: 'brand', entityId: brand.id, detail: rules });
+  revalidatePath(path);
+  back(path, 'Rules saved');
 }

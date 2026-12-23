@@ -50,6 +50,33 @@ export type AdSpec = {
   cta: string;
 };
 
+export type DatePreset = 'today' | 'yesterday' | 'last_3d' | 'last_7d' | 'last_14d' | 'last_30d';
+
+export type AdInsight = {
+  id: string;
+  name: string;
+  adsetId: string;
+  adsetName: string;
+  campaignName: string;
+  spend: number;
+  purchases: number;
+  impressions: number;
+  linkClicks: number;
+  /** link CTR in percent; null when Meta has none */
+  ctr: number | null;
+};
+
+export type AdsetInsight = {
+  id: string;
+  name: string;
+  status: string;
+  /** rupees; null for campaign-budget ad sets */
+  dailyBudget: number | null;
+  spend: number;
+  spendToday: number;
+  purchases: number;
+};
+
 export type ResolvedInterest = { keyword: string; id: string | null; name: string | null };
 
 export interface AdsProvider {
@@ -62,6 +89,8 @@ export interface AdsProvider {
   createAdSet(acct: AccountCtx, spec: AdSetSpec, opts?: { validateOnly?: boolean }): Promise<string>;
   /** Makes the creative and the ad (both paused). Returns both ids. */
   createAd(acct: AccountCtx, spec: AdSpec): Promise<{ creativeId: string; adId: string }>;
+  /** Read-only numbers for the dashboard. */
+  insights(acct: AccountCtx, opts: { datePreset: DatePreset; purchaseAction: string | null }): Promise<{ ads: AdInsight[]; adsets: AdsetInsight[] }>;
 }
 
 export class MetaError extends Error {

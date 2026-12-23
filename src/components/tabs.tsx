@@ -10,6 +10,7 @@ const TABS = [
   ['/copy', 'Copy'],
   ['/review', 'Review'],
   ['/launch', 'Launch'],
+  ['/dashboard', 'Dashboard'],
   ['/settings', 'Settings']
 ] as const;
 

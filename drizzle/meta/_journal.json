@@ -15,6 +15,13 @@
       "when": 1798022380622,
       "tag": "0001_launches",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798022745087,
+      "tag": "0002_rules",
+      "breakpoints": true
     }
   ]
 }

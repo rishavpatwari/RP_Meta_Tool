@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
+import { and, eq, inArray } from 'drizzle-orm';
 import { db } from '@/db';
 import { demoObjects } from '@/db/schema';
-import { MetaError, type AccountCtx, type AdsProvider, type AdSetSpec, type AdSpec, type CampaignSpec, type ResolvedInterest } from './types';
+import { MetaError, type AdInsight, type AdsetInsight, type DatePreset, type AccountCtx, type AdsProvider, type AdSetSpec, type AdSpec, type CampaignSpec, type ResolvedInterest } from './types';
 
 /**
  * A pretend Meta account. It checks the same things Meta would reject (missing page, empty targeting,
@@ -88,5 +89,55 @@ export class DemoProvider implements AdsProvider {
       { id: adId, accountKey: acct.accountId, kind: 'ad', parentId: spec.adsetId, name: spec.name, payload: { creativeId } }
     ]);
     return { creativeId, adId };
+  }
+
+  /** Made-up but steady numbers for the demo objects, so every wastage state can be seen. */
+  async insights(acct: AccountCtx, opts: { datePreset: DatePreset; purchaseAction: string | null }) {
+    const objs = await db
+      .select()
+      .from(demoObjects)
+      .where(and(eq(demoObjects.accountKey, acct.accountId), inArray(demoObjects.kind, ['campaign', 'adset', 'ad'])));
+    const byId = new Map(objs.map(o => [o.id, o]));
+    const days = { today: 1, yesterday: 1, last_3d: 3, last_7d: 7, last_14d: 14, last_30d: 30 }[opts.datePreset];
+    const rnd = (seed: string) => crypto.createHash('md5').update(seed).digest().readUInt32BE(0) / 0xffffffff;
+    const ads: AdInsight[] = objs
+      .filter(o => o.kind === 'ad')
+      .map(o => {
+        const adset = byId.get(o.parentId ?? '');
+        const camp = adset ? byId.get(adset.parentId ?? '') : undefined;
+        const r = rnd(`${o.id}:${opts.datePreset}`);
+        const spend = Math.round(40 * days * (0.3 + 2 * r));
+        const impressions = Math.round(spend * (90 + 60 * rnd(o.id)));
+        const ctr = Math.round((0.4 + 1.6 * rnd(`${o.id}:ctr`)) * 100) / 100;
+        const purchases = ctr < 0.9 ? 0 : Math.floor((spend / 260) * (0.5 + rnd(`${o.id}:p`)));
+        return {
+          id: o.id,
+          name: o.name,
+          adsetId: adset?.id ?? '',
+          adsetName: adset?.name ?? '',
+          campaignName: camp?.name ?? '',
+          spend,
+          purchases,
+          impressions,
+          linkClicks: Math.round((impressions * ctr) / 100),
+          ctr
+        };
+      });
+    const adsets: AdsetInsight[] = objs
+      .filter(o => o.kind === 'adset')
+      .map(o => {
+        const mine = ads.filter(a => a.adsetId === o.id);
+        const budget = Number((o.payload as { dailyBudget?: number }).dailyBudget) || null;
+        return {
+          id: o.id,
+          name: o.name,
+          status: o.status,
+          dailyBudget: budget,
+          spend: mine.reduce((n, a) => n + a.spend, 0),
+          spendToday: budget ? Math.round(budget * (0.2 + 0.3 * rnd(`${o.id}:today`))) : 0,
+          purchases: mine.reduce((n, a) => n + a.purchases, 0)
+        };
+      });
+    return { ads, adsets };
   }
 }

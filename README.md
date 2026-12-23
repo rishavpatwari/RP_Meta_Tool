@@ -4,7 +4,7 @@ One place to prepare Meta ads for **AkshayaVeda**, **Dr Nourish** and **Pepzyde 
 
 Phase 1 of the plan: brands, a product catalog read live from each Shopify store, an asset and copy library, and a review queue. The Shopify connection is read-only (the code refuses to send Shopify mutations).
 
-Phase 2 so far: a **launch planner** and a **demo Meta account**, ideas taken from meta-ads-hub. Launches run against the demo account unless live Meta is switched on (see below), and **everything a launch builds is paused**.
+Phase 2 so far: a **launch planner**, a **demo Meta account** and a **dashboard with wastage flags and budget hints**, ideas taken from meta-ads-hub. Launches run against the demo account unless live Meta is switched on (see below), and **everything a launch builds is paused**.
 
 ## What it does
 
@@ -19,6 +19,8 @@ Phase 2 so far: a **launch planner** and a **demo Meta account**, ideas taken fr
 | Team | Logins with a role per brand: viewer, editor, reviewer, admin. |
 
 | Launch | Pick products, language, interest group, states or pincodes, budget and number of ads per ad set. The planner picks **approved** images for that product and language (never the same file twice in one ad set) and **approved** copy, and shows every ad before anything is made. **Validate** asks Meta (or the demo account) to check the campaign and ad sets without creating anything. **Build** creates the campaign, ad sets and ads, all paused; it saves each id as it goes, so pressing Build again carries on and never makes a second copy. Reviewers and admins can build; live builds need an admin and a passed Validate. Images only for now; video ads come later. |
+
+| Dashboard | Spend, purchases, cost per purchase and CTR per ad for a date range, from live Meta or the demo account. Each ad gets a flag: **Band** (spent with no purchase and low CTR), **Zinda** (purchases and good CTR), **Watching** (too early) or **Review**. Ad sets that meet the scaling rule get a **+10% budget hint**. It only suggests; nothing is paused or raised by itself. Thresholds are per brand (Settings), and each ad account can choose which Meta column counts as a purchase (for example a "Real Purchase" custom conversion). |
 
 "Live" can only be set by the launch engine, never from the screens.
 
