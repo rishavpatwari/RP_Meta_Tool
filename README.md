@@ -72,9 +72,9 @@ Shopify no longer lets you create new custom apps inside the store admin; new on
 
 ## Deploy on Google Cloud
 
-A container is included (`Dockerfile`). One simple setup:
+Step-by-step commands for a new project in your Google Cloud account are in [docs/DEPLOY-GCP.md](docs/DEPLOY-GCP.md). In short:
 
-- **Cloud Run** for the app (port 8080; migrations run on start), **Cloud SQL for Postgres** for `DATABASE_URL`, a **Cloud Storage** bucket with `STORAGE_DRIVER=gcs` and `GCS_BUCKET=...`.
+- **Cloud Run** for the app (port 8080; migrations and the seed run on start), **Cloud SQL for Postgres** for `DATABASE_URL`, a **Cloud Storage** bucket with `STORAGE_DRIVER=gcs` and `GCS_BUCKET=...`.
 - Keep `SESSION_SECRET`, Shopify tokens and webhook secrets in **Secret Manager** and expose them to the service as environment variables.
 - **Cloud Scheduler** calls `/api/cron/sync` nightly.
 

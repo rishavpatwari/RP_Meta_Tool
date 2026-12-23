@@ -14,4 +14,4 @@ ENV NODE_ENV=production TZ=Asia/Kolkata PORT=8080
 WORKDIR /app
 COPY --from=build /app ./
 EXPOSE 8080
-CMD ["sh", "-c", "npm run db:migrate && npx next start -p ${PORT}"]
+CMD ["sh", "-c", "npm run db:migrate && npm run db:seed && npx next start -p ${PORT}"]
