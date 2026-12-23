@@ -5,7 +5,11 @@ import { db } from '@/db';
 import { assets, copyVariants, products, LICENCE_TYPES } from '@/db/schema';
 import { canEdit, requireBrand } from '@/lib/auth';
 import { htmlToText } from '@/lib/shopify';
-import { importShopifyImagesAction, saveProductAdFieldsAction } from '@/app/actions';
+import { generateCopyAction, generateImagesAction, importShopifyImagesAction, saveProductAdFieldsAction, suggestFieldsAction } from '@/app/actions';
+import { SubmitButton } from '@/components/submit';
+import { ANGLES, CTAS } from '@/lib/constants';
+import { aiConfigured, MAX_DRAFTS_PER_REQUEST } from '@/lib/ai/copywriter';
+import { LAYOUTS, LAYOUT_KEYS, SIZES, SIZE_KEYS } from '@/lib/creative/templates';
 import { Flash, StatusBadge, money, type SearchParams } from '@/components/ui';
 
 export default async function ProductPage({ params, searchParams }: { params: Promise<{ brand: string; id: string }>; searchParams: SearchParams }) {
@@ -17,6 +21,9 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
   const pAssets = await db.select().from(assets).where(eq(assets.productId, p.id)).orderBy(desc(assets.createdAt)).limit(60);
   const pCopy = await db.select().from(copyVariants).where(eq(copyVariants.productId, p.id)).orderBy(desc(copyVariants.createdAt)).limit(30);
   const editable = canEdit(role);
+  const ai = aiConfigured();
+  const languages = brand.languages.length ? brand.languages : ['English'];
+  const photoAssets = pAssets.filter(a => a.kind === 'image' && a.source !== 'template').slice(0, 12);
 
   return (
     <>
@@ -64,6 +71,14 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
             <textarea id="audienceNotes" name="audienceNotes" defaultValue={p.audienceNotes ?? ''} disabled={!editable} />
             {editable && <p><button className="primary">Save</button></p>}
           </form>
+          {editable && (
+            <form action={suggestFieldsAction}>
+              <input type="hidden" name="brand" value={brand.slug} />
+              <input type="hidden" name="id" value={p.id} />
+              <SubmitButton working="Reading the description…">Fill empty fields from the Shopify description</SubmitButton>
+              <span className="small muted"> Only empty fields are filled; check them before saving.</span>
+            </form>
+          )}
         </div>
         <div className="panel">
           <h3>From Shopify</h3>
@@ -97,6 +112,107 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
           )}
         </div>
       </div>
+
+      {editable && (
+        <div className="two">
+          <div className="panel">
+            <h3>Write ad copy with AI</h3>
+            <p className="small muted">
+              {ai ? 'Claude writes drafts from the product details above.' : 'Demo mode: sample wording until ANTHROPIC_API_KEY is set on the server.'} Every draft goes to Review; nothing goes to Meta.
+            </p>
+            <form action={generateCopyAction}>
+              <input type="hidden" name="brand" value={brand.slug} />
+              <input type="hidden" name="id" value={p.id} />
+              <label>Languages</label>
+              <div className="row">
+                {languages.map((l, i) => (
+                  <label key={l} className="small"><input type="checkbox" name="languages" value={l} defaultChecked={i < 2} /> {l}</label>
+                ))}
+              </div>
+              <label>Angles</label>
+              <div className="row">
+                {ANGLES.map((a, i) => (
+                  <label key={a} className="small"><input type="checkbox" name="angles" value={a} defaultChecked={i < 2} /> {a}</label>
+                ))}
+              </div>
+              <div className="row">
+                <div style={{ flex: 1 }}>
+                  <label htmlFor="perAngle">Drafts per language and angle</label>
+                  <select id="perAngle" name="perAngle" defaultValue="2">
+                    <option value="1">1</option>
+                    <option value="2">2</option>
+                    <option value="3">3</option>
+                  </select>
+                </div>
+                <div style={{ flex: 2 }}>
+                  <label htmlFor="offer">Current offer (optional)</label>
+                  <input id="offer" name="offer" type="text" placeholder="e.g. Flat 30% off, free delivery" />
+                </div>
+              </div>
+              <label htmlFor="notes">Notes for the writer (optional)</label>
+              <textarea id="notes" name="notes" placeholder="e.g. Aim at people over 40 who take a morning walk" style={{ minHeight: 50 }} />
+              <p className="small muted">At most {MAX_DRAFTS_PER_REQUEST} drafts at once (languages × angles × drafts).</p>
+              <SubmitButton className="primary" working="Writing…">Write drafts</SubmitButton>
+            </form>
+          </div>
+          <div className="panel">
+            <h3>Make ad images</h3>
+            <p className="small muted">Uses the product photo, brand colours from Settings, the price from Shopify, and the newest headline for the language unless you type one.</p>
+            <form action={generateImagesAction}>
+              <input type="hidden" name="brand" value={brand.slug} />
+              <input type="hidden" name="id" value={p.id} />
+              <label htmlFor="photo">Photo</label>
+              <select id="photo" name="photo" defaultValue="">
+                <option value="">First Shopify photo</option>
+                {p.images.slice(0, 12).map((img, i) => <option key={img.id} value={`shopify:${img.id}`}>Shopify photo {i + 1}{img.altText ? `: ${img.altText.slice(0, 40)}` : ''}</option>)}
+                {photoAssets.map(a => <option key={a.id} value={`asset:${a.id}`}>Library: {a.title.slice(0, 50)}</option>)}
+              </select>
+              <label>Layouts</label>
+              <div className="row">
+                {LAYOUT_KEYS.map((l, i) => (
+                  <label key={l} className="small"><input type="checkbox" name="layouts" value={l} defaultChecked={i === 0} /> {LAYOUTS[l]}</label>
+                ))}
+              </div>
+              <label>Sizes</label>
+              <div className="row">
+                {SIZE_KEYS.map(sz => (
+                  <label key={sz} className="small"><input type="checkbox" name="sizes" value={sz} defaultChecked={sz !== '1:1'} /> {SIZES[sz].label}</label>
+                ))}
+              </div>
+              <div className="row">
+                <div style={{ flex: 1 }}>
+                  <label htmlFor="language">Language</label>
+                  <select id="language" name="language" defaultValue={languages[0]}>
+                    {languages.map(l => <option key={l} value={l}>{l}</option>)}
+                  </select>
+                </div>
+                <div style={{ flex: 1 }}>
+                  <label htmlFor="cta">Button</label>
+                  <select id="cta" name="cta" defaultValue="ORDER_NOW">
+                    {CTAS.map(c => <option key={c} value={c}>{c.replace('_', ' ').toLowerCase()}</option>)}
+                  </select>
+                </div>
+                <div style={{ flex: 1 }}>
+                  <label htmlFor="angle">Angle tag</label>
+                  <select id="angle" name="angle" defaultValue="">
+                    <option value="">None</option>
+                    {ANGLES.map(a => <option key={a} value={a}>{a}</option>)}
+                  </select>
+                </div>
+              </div>
+              <label htmlFor="headline">Headline on the image (optional)</label>
+              <input id="headline" name="headline" type="text" maxLength={120} />
+              <label htmlFor="subline">Line under it (optional)</label>
+              <input id="subline" name="subline" type="text" maxLength={120} />
+              <label htmlFor="imgOffer">Big offer text, for the offer layout (optional)</label>
+              <input id="imgOffer" name="offer" type="text" maxLength={60} placeholder="e.g. Flat 30% off today" />
+              <label htmlFor="benefits">Three points, for the benefits layout (one per line; blank uses the claims to test)</label>
+              <textarea id="benefits" name="benefits" style={{ minHeight: 60 }} />
+              <p><SubmitButton className="primary" working="Drawing…">Make images</SubmitButton></p>
+            </form>
+          </div>
+        </div>
+      )}
       <h2>Assets for this product ({pAssets.length})</h2>
       <div className="grid">
         {pAssets.map(a => (
@@ -120,9 +236,10 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
       <h2>Copy for this product ({pCopy.length})</h2>
       {pCopy.map(c => (
         <div key={c.id} className="panel">
-          <div className="row"><StatusBadge status={c.status} /><span className="small muted">{c.language}{c.angle ? ` · ${c.angle}` : ''} · v{c.version}</span></div>
+          <div className="row"><StatusBadge status={c.status} /><span className="small muted">{c.language}{c.angle ? ` · ${c.angle}` : ''} · v{c.version} · {c.source === 'ai' ? 'written by AI' : c.source === 'ai-demo' ? 'demo sample' : c.source}</span></div>
           <div className="copytext">{c.primaryText}</div>
           <div className="small"><b>{c.headline}</b> {c.description}</div>
+          {c.backTranslation && <div className="small muted">English: {c.backTranslation}</div>}
         </div>
       ))}
       {!pCopy.length && <p className="small muted">None yet. Write some on the Copy tab.</p>}

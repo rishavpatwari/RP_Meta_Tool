@@ -17,7 +17,7 @@ export type NewAssetInput = {
   productId?: string | null;
   angle?: string | null;
   language?: string | null;
-  source: 'shopify' | 'upload' | 'drive' | 'ai' | 'designer' | 'ugc';
+  source: 'shopify' | 'upload' | 'drive' | 'ai' | 'template' | 'designer' | 'ugc';
   externalRef?: string | null;
   notes?: string | null;
   userId?: string | null;

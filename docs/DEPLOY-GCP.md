@@ -158,6 +158,20 @@ This runs every night at 2:30 AM India time.
 
 Optional, for changes within minutes: in the Shopify app, subscribe to the `products/create`, `products/update` and `products/delete` webhooks, sent to `SERVICE-URL/api/shopify/webhook/akshayaveda`. They are signed with the app's client secret, which the tool already has.
 
+## 9b. Optional: AI ad copy
+
+Without this the app writes clearly labelled demo copy. To have Claude write real drafts:
+
+1. At <https://platform.claude.com>, sign in, add billing, and create an API key under **API keys**.
+2. Store it and hand it to the app:
+
+```bash
+read -s -p "Claude API key: " X; echo; printf "%s" "$X" | gcloud secrets create ANTHROPIC_API_KEY --data-file=-; unset X
+gcloud run services update rp-meta-tool --region=$REGION --update-secrets=ANTHROPIC_API_KEY=ANTHROPIC_API_KEY:latest
+```
+
+The default model, Claude Opus 5.6, needs the Anthropic organization to keep request data for 30 days (the standard setting). Expect roughly 10 to 20 US cents per product each time drafts are written.
+
 ## 10. Later: switch on live Meta (everything still paused)
 
 Only when you're ready to build real campaigns:
