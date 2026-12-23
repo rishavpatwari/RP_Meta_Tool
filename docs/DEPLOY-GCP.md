@@ -175,7 +175,13 @@ gcloud run services update rp-meta-tool --region=$REGION \
 
 (Claude can still be used instead: store `ANTHROPIC_API_KEY` in Secret Manager, add it with `--update-secrets`, and set `AI_PROVIDER=claude`.)
 
-## 10. Later: switch on live Meta (everything still paused)
+## 9c. Ad Creative Studio link
+
+See [CREATIVE-STUDIO-INTAKE.md](CREATIVE-STUDIO-INTAKE.md): one shared secret in Secret Manager, given to both services.
+
+## 10. Later: switch on live Meta
+
+The full steps, including the shared Dr Nourish and AkshayaVeda account, are in [META-SETUP.md](META-SETUP.md). In short: (everything still paused)
 
 Only when you're ready to build real campaigns:
 

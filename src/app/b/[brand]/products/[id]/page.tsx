@@ -2,7 +2,8 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { and, desc, eq } from 'drizzle-orm';
 import { db } from '@/db';
-import { assets, copyVariants, products, LICENCE_TYPES } from '@/db/schema';
+import { assets, copyVariants, creativeInbox, products, LICENCE_TYPES } from '@/db/schema';
+import { StudioInbox } from '@/components/inbox';
 import { canEdit, requireBrand } from '@/lib/auth';
 import { htmlToText } from '@/lib/shopify';
 import { generateCopyAction, generateImagesAction, importShopifyImagesAction, saveProductAdFieldsAction, suggestFieldsAction } from '@/app/actions';
@@ -21,6 +22,12 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
   const pAssets = await db.select().from(assets).where(eq(assets.productId, p.id)).orderBy(desc(assets.createdAt)).limit(60);
   const pCopy = await db.select().from(copyVariants).where(eq(copyVariants.productId, p.id)).orderBy(desc(copyVariants.createdAt)).limit(30);
   const editable = canEdit(role);
+  const inbox = await db
+    .select()
+    .from(creativeInbox)
+    .where(and(eq(creativeInbox.productId, p.id), eq(creativeInbox.status, 'new')))
+    .orderBy(desc(creativeInbox.createdAt))
+    .limit(200);
   const ai = aiConfigured();
   const languages = brand.languages.length ? brand.languages : ['English'];
   const photoAssets = pAssets.filter(a => a.kind === 'image' && a.source !== 'template').slice(0, 12);
@@ -213,6 +220,12 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
           </div>
         </div>
       )}
+      <h2>New from Creative Studio ({inbox.length})</h2>
+      {inbox.length ? (
+        <StudioInbox slug={brand.slug} items={inbox} backTo={`/b/${brand.slug}/products/${p.id}`} editable={editable} />
+      ) : (
+        <p className="small muted">Nothing new. Images that Ad Creative Studio sends for this product appear here, grouped by route.</p>
+      )}
       <h2>Assets for this product ({pAssets.length})</h2>
       <div className="grid">
         {pAssets.map(a => (
@@ -227,7 +240,7 @@ export default async function ProductPage({ params, searchParams }: { params: Pr
             </div>
             <div className="body">
               <div>{a.title}</div>
-              <div className="row"><StatusBadge status={a.status} /><span className="muted">{a.aspect} · {a.source}</span></div>
+              <div className="row"><StatusBadge status={a.status} /><span className="muted">{a.aspect} · {a.source}{a.route ? ` · ${a.route}` : ''}</span></div>
             </div>
           </div>
         ))}

@@ -115,6 +115,13 @@ Both models get the same rules, schema and clean-up.
 
 Images need the Noto fonts; the Docker image installs `fonts-noto-core`. For local work, install the Noto Sans and Noto Sans Devanagari fonts.
 
+## Ad Creative Studio, dashboard and real Meta (Phase 3)
+
+- **Creative Studio inbox:** Ad Creative Studio sends finished images, signed with a shared secret, to `/api/intake/creative-studio`. They wait on each product page under **New from Creative Studio**, grouped by route, and on the **Inbox** tab when the product couldn't be matched. Moving one to the library makes it a Draft with its route. Launch rows can be limited to one route, and ads built from a route end with `| R:route`. Spec: [docs/CREATIVE-STUDIO-INTAKE.md](docs/CREATIVE-STUDIO-INTAKE.md).
+- **Dashboard** (ideas from meta-ads-hub, read-only): overview with spend and purchases per day, top campaigns, wastage and budget hints; campaign → ad set → ad drill-down with sorting, search and more columns (ROAS, CPM, CPC, adds to cart, checkouts, reach, frequency); routes compared by cost per purchase; Band ads; account funds. Any preset or a custom date range.
+- **One ad account, several brands:** link the same account to each brand and give each its own Page and Instagram account. The dashboard splits rows by the Page each ad runs from, then the brand code in the campaign name, and shows the rest as not matched. Campaign names the tool builds always start with the brand code.
+- **Real Meta:** with the token saved the tool reads numbers and checks access; launches stay demo until `META_LIVE_ENABLED=1`, and even then everything is built paused. Steps: [docs/META-SETUP.md](docs/META-SETUP.md).
+
 ## Next phases
 
 - **Phase 2 (done):** AI copy drafts, template images, launch planner with Meta's pre-check, always paused. Still to come: AI scenes around the real pack, video.

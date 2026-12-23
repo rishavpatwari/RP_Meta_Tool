@@ -1,9 +1,9 @@
 import { DEFAULT_COLORS } from '@/lib/creative/templates';
 import { and, asc, eq, isNull, or } from 'drizzle-orm';
 import { db } from '@/db';
-import { adAccounts, brandAdAccounts, brandMembers, interestGroups, users, BRAND_ROLES } from '@/db/schema';
+import { adAccounts, brandAdAccounts, brandMembers, brands, interestGroups, users, BRAND_ROLES } from '@/db/schema';
 import { requireBrand, canEdit } from '@/lib/auth';
-import { addInterestGroupAction, linkAdAccountAction, saveBrandSettingsAction, saveRulesAction, setMemberAction } from '@/app/actions';
+import { addInterestGroupAction, checkMetaAccessAction, linkAdAccountAction, saveBrandSettingsAction, saveRulesAction, setMemberAction } from '@/app/actions';
 import { normalizeRules } from '@/lib/rules/wastage';
 import { liveAllowed } from '@/lib/meta';
 import { Flash, type SearchParams } from '@/components/ui';
@@ -17,6 +17,12 @@ export default async function SettingsPage({ params, searchParams }: { params: P
     .from(brandAdAccounts)
     .innerJoin(adAccounts, eq(adAccounts.id, brandAdAccounts.adAccountId))
     .where(eq(brandAdAccounts.brandId, brand.id));
+  const sharing = accounts.length
+    ? await db
+        .select({ accountId: brandAdAccounts.adAccountId, name: brands.name, brandId: brands.id })
+        .from(brandAdAccounts)
+        .innerJoin(brands, eq(brands.id, brandAdAccounts.brandId))
+    : [];
   const members = await db
     .select({ email: users.email, name: users.name, role: brandMembers.role })
     .from(brandMembers)
@@ -88,14 +94,29 @@ export default async function SettingsPage({ params, searchParams }: { params: P
       <div className="two">
         <div className="panel">
           <h3>Meta ad accounts</h3>
-          <p className="small muted">One account can serve several brands. An account is used live only when the server has its token and META_LIVE_ENABLED=1; otherwise launches use the demo account.</p>
+          <p className="small muted">
+            One account can serve several brands: link the same account here and in the other brand, and give each brand its own Facebook Page and Instagram account above. The dashboard tells brands apart by the Page each ad runs from, then by the brand code at the start of the campaign name. An account is used live only when the server has its token and META_LIVE_ENABLED=1; otherwise launches use the demo account.
+          </p>
           <table>
             <tbody>
               {accounts.map(({ a }) => (
                 <tr key={a.id}>
                   <td className="small">{a.name}</td>
                   <td className="small muted">act_{a.metaAccountId}</td>
-                  <td className="small muted">{a.tokenEnv ?? 'no token name'} · {liveAllowed(a) ? 'live' : 'demo'}{a.purchaseAction ? ` · purchases: ${a.purchaseAction}` : ''}</td>
+                  <td className="small muted">
+                    {a.tokenEnv ?? 'no token name'} · {liveAllowed(a) ? 'live: reads numbers and builds paused campaigns' : a.tokenEnv && process.env[a.tokenEnv] ? 'token found: reads numbers; launches stay demo until live is on' : 'no token yet: demo'}
+                    {a.purchaseAction ? ` · purchases: ${a.purchaseAction}` : ''}
+                    {sharing.filter(x => x.accountId === a.id && x.brandId !== brand.id).length > 0 && <div>Also used by {sharing.filter(x => x.accountId === a.id && x.brandId !== brand.id).map(x => x.name).join(', ')}</div>}
+                  </td>
+                  <td>
+                    {isBrandAdmin && (
+                      <form action={checkMetaAccessAction}>
+                        <input type="hidden" name="brand" value={brand.slug} />
+                        <input type="hidden" name="account" value={a.id} />
+                        <button className="small">Check Meta access</button>
+                      </form>
+                    )}
+                  </td>
                 </tr>
               ))}
               {!accounts.length && <tr><td className="small muted">None linked.</td></tr>}

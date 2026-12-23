@@ -2,7 +2,37 @@ import crypto from 'node:crypto';
 import { and, eq, inArray } from 'drizzle-orm';
 import { db } from '@/db';
 import { demoObjects } from '@/db/schema';
-import { MetaError, type AdInsight, type AdsetInsight, type DatePreset, type AccountCtx, type AdsProvider, type AdSetSpec, type AdSpec, type CampaignSpec, type ResolvedInterest } from './types';
+import { MetaError, type AccessReport, type AdInsight, type AdsetInsight, type DailyRow, type DatePreset, type AccountCtx, type AdsProvider, type AdSetSpec, type AdSpec, type CampaignSpec, type ReportRow, type ResolvedInterest } from './types';
+import { addMetrics, emptyMetrics, listDays, rangeDays, type DateRange, type Level, type Metrics } from '../report/metrics';
+import type { AdPlacement } from '../report/attribution';
+import type { AccountFunds } from '../report/funds';
+
+const seeded = (seed: string) => crypto.createHash('md5').update(seed).digest().readUInt32BE(0) / 0xffffffff;
+
+/** Made-up but steady numbers for one demo ad on one day. */
+export function demoDay(adId: string, date: string, createdAt: Date): Metrics {
+  // Demo ads pretend they started 30 days before they were made, so every date range has something to show.
+  const start = new Date(createdAt.getTime() - 30 * 86400_000).toISOString().slice(0, 10);
+  if (date < start) return emptyMetrics();
+  const base = seeded(adId);
+  const r = seeded(`${adId}:${date}`);
+  const spend = Math.round(25 + 90 * base * (0.5 + r));
+  const impressions = Math.round(spend * (90 + 60 * seeded(`${adId}:imp`)));
+  const ctr = 0.4 + 1.6 * seeded(`${adId}:ctr`);
+  const clicks = Math.round((impressions * ctr) / 100);
+  const purchases = ctr < 0.9 ? 0 : Math.floor((spend / 250) * (0.6 + 0.8 * seeded(`${adId}:conv`)) + seeded(`${adId}:${date}:p`));
+  return {
+    spend,
+    impressions,
+    reach: Math.round(impressions / (1.2 + 0.6 * base)),
+    clicks,
+    purchases,
+    purchaseValue: purchases * Math.round(699 + 600 * seeded(`${adId}:aov`)),
+    landingPageViews: Math.round(clicks * 0.75),
+    addToCart: Math.round(clicks * 0.09),
+    initiateCheckout: Math.round(clicks * 0.05)
+  };
+}
 
 /**
  * A pretend Meta account. It checks the same things Meta would reject (missing page, empty targeting,
@@ -20,11 +50,91 @@ export class DemoProvider implements AdsProvider {
     if (/FAIL/.test(name)) throw new MetaError(`Demo: Meta rejected "${name}" (names with FAIL are refused in demo mode)`);
   }
 
-  async checkAccess(acct: AccountCtx) {
+  async checkAccess(acct: AccountCtx): Promise<AccessReport> {
     const problems: string[] = [];
     if (!acct.pageId) problems.push('No Facebook Page ID is set for this brand');
     if (!acct.pixelId) problems.push('No pixel ID is set; purchase-optimised ad sets need one');
-    return { ok: problems.length === 0, problems };
+    return { ok: problems.length === 0, problems, found: { account: 'Demo account', currency: 'INR' } };
+  }
+
+  private async objects(acct: AccountCtx) {
+    const objs = await db
+      .select()
+      .from(demoObjects)
+      .where(and(eq(demoObjects.accountKey, acct.accountId), inArray(demoObjects.kind, ['campaign', 'adset', 'ad', 'creative'])));
+    return { objs, byId: new Map(objs.map(o => [o.id, o])) };
+  }
+
+  async report(acct: AccountCtx, opts: { level: Level; range: DateRange; purchaseAction: string | null }): Promise<ReportRow[]> {
+    const { objs, byId } = await this.objects(acct);
+    const { since, until } = rangeDays(opts.range);
+    const days = listDays(since, until);
+    const adM = new Map<string, Metrics>();
+    for (const ad of objs.filter(o => o.kind === 'ad')) adM.set(ad.id, days.map(d => demoDay(ad.id, d, ad.createdAt)).reduce(addMetrics, emptyMetrics()));
+    const rows: ReportRow[] = [];
+    for (const o of objs.filter(x => x.kind === opts.level)) {
+      const adset = opts.level === 'ad' ? byId.get(o.parentId ?? '') : opts.level === 'adset' ? o : undefined;
+      const camp = opts.level === 'campaign' ? o : byId.get((adset?.parentId ?? '') as string);
+      const ads = objs.filter(a => a.kind === 'ad' && (opts.level === 'ad' ? a.id === o.id : opts.level === 'adset' ? a.parentId === o.id : byId.get(a.parentId ?? '')?.parentId === o.id));
+      rows.push({
+        level: opts.level,
+        id: o.id,
+        name: o.name,
+        status: o.status,
+        campaignId: camp?.id ?? '',
+        campaignName: camp?.name ?? '',
+        adsetId: opts.level === 'campaign' ? null : adset?.id ?? null,
+        adsetName: opts.level === 'campaign' ? null : adset?.name ?? null,
+        dailyBudget: opts.level === 'adset' ? Number((o.payload as { dailyBudget?: number }).dailyBudget) || null : null,
+        m: ads.map(a => adM.get(a.id) ?? emptyMetrics()).reduce(addMetrics, emptyMetrics())
+      });
+    }
+    return rows;
+  }
+
+  async daily(acct: AccountCtx, opts: { range: DateRange; purchaseAction: string | null }): Promise<DailyRow[]> {
+    const { objs, byId } = await this.objects(acct);
+    const { since, until } = rangeDays(opts.range);
+    const out = new Map<string, DailyRow>();
+    for (const ad of objs.filter(o => o.kind === 'ad')) {
+      const campaignId = byId.get(ad.parentId ?? '')?.parentId ?? '';
+      for (const d of listDays(since, until)) {
+        const k = `${campaignId}|${d}`;
+        const row = out.get(k) ?? { date: d, campaignId, m: emptyMetrics() };
+        row.m = addMetrics(row.m, demoDay(ad.id, d, ad.createdAt));
+        out.set(k, row);
+      }
+    }
+    return [...out.values()].filter(r => r.m.spend > 0);
+  }
+
+  async placements(acct: AccountCtx): Promise<AdPlacement[]> {
+    const { objs, byId } = await this.objects(acct);
+    return objs
+      .filter(o => o.kind === 'ad')
+      .map(o => {
+        const cr = byId.get(String((o.payload as { creativeId?: string }).creativeId ?? ''));
+        const p = (cr?.payload ?? {}) as { pageId?: string | null; instagramId?: string | null };
+        return { adId: o.id, adsetId: o.parentId ?? '', campaignId: byId.get(o.parentId ?? '')?.parentId ?? '', pageId: p.pageId ?? null, instagramId: p.instagramId ?? null };
+      });
+  }
+
+  async funds(acct: AccountCtx, fallbackName: string): Promise<AccountFunds> {
+    const spent = Math.round(20000 + 80000 * seeded(acct.accountId));
+    return {
+      name: `${fallbackName} (demo)`,
+      currency: 'INR',
+      status: 1,
+      statusLabel: 'Active',
+      disableReason: null,
+      isPrepay: true,
+      availableFunds: Math.round(5000 + 20000 * seeded(`${acct.accountId}:f`)),
+      amountDue: null,
+      amountSpent: spent,
+      spendCap: null,
+      capLeft: null,
+      paymentMethod: 'Available balance (demo)'
+    };
   }
 
   async resolveInterests(_acct: AccountCtx, keywords: string[]): Promise<ResolvedInterest[]> {
@@ -84,7 +194,7 @@ export class DemoProvider implements AdsProvider {
         kind: 'creative',
         parentId: spec.adsetId,
         name: `${spec.name} creative`,
-        payload: { imageHash: spec.imageHash, link: spec.link, urlTags: spec.urlTags, primaryText: spec.primaryText, headline: spec.headline, description: spec.description, cta: spec.cta }
+        payload: { imageHash: spec.imageHash, link: spec.link, urlTags: spec.urlTags, primaryText: spec.primaryText, headline: spec.headline, description: spec.description, cta: spec.cta, pageId: acct.pageId, instagramId: acct.instagramId }
       },
       { id: adId, accountKey: acct.accountId, kind: 'ad', parentId: spec.adsetId, name: spec.name, payload: { creativeId } }
     ]);

@@ -1,4 +1,7 @@
-import { MetaError, type AdInsight, type AdsetInsight, type DatePreset, type AccountCtx, type AdsProvider, type AdSetSpec, type AdSpec, type CampaignSpec, type GeoSpec, type ResolvedInterest } from './types';
+import { MetaError, type AccessReport, type AdInsight, type AdsetInsight, type DailyRow, type DatePreset, type AccountCtx, type AdsProvider, type AdSetSpec, type AdSpec, type CampaignSpec, type GeoSpec, type ReportRow, type ResolvedInterest } from './types';
+import { metricsFromInsight, type DateRange, type Level } from '../report/metrics';
+import type { AdPlacement } from '../report/attribution';
+import { fundsFromMeta } from '../report/funds';
 
 import { purchasesFrom } from '../rules/wastage';
 
@@ -16,6 +19,25 @@ export function geoToMeta(geo: GeoSpec): J {
   if (geo.regions.length) g.regions = geo.regions.map(key => ({ key }));
   if (!geo.pincodes.length && !geo.regions.length) g.countries = geo.countries.length ? geo.countries : ['IN'];
   return g;
+}
+
+/** Meta's date parameters for a range. */
+export function rangeParams(range: DateRange): J {
+  return 'since' in range ? { time_range: { since: range.since, until: range.until } } : { date_preset: range.preset };
+}
+
+const INSIGHT_FIELDS = 'campaign_id,campaign_name,adset_id,adset_name,ad_id,ad_name,spend,impressions,reach,inline_link_clicks,actions,action_values';
+
+/** A short memory of report answers, so moving between dashboard views doesn't ask Meta the same thing again. */
+const cache = new Map<string, { at: number; value: unknown }>();
+const CACHE_MS = 60_000;
+async function cached<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.at < CACHE_MS) return hit.value as T;
+  const value = await fn();
+  cache.set(key, { at: Date.now(), value });
+  if (cache.size > 200) cache.delete(cache.keys().next().value as string);
+  return value;
 }
 
 export function adsetBody(spec: AdSetSpec, acct: AccountCtx): J {
@@ -107,23 +129,127 @@ export class LiveProvider implements AdsProvider {
     }
   }
 
-  async checkAccess(acct: AccountCtx) {
+  /** Only reads. Shows what the token can see so a wrong account or Page is caught before any launch. */
+  async checkAccess(acct: AccountCtx): Promise<AccessReport> {
     const problems: string[] = [];
+    const found: AccessReport['found'] = {};
     try {
-      await this.graph(acct, 'GET', `act_${acct.accountId}`, { fields: 'name,account_status' });
+      const a = await this.graph(acct, 'GET', `act_${acct.accountId}`, { fields: 'name,account_status,currency' });
+      found.account = String(a.name ?? '');
+      found.currency = String(a.currency ?? '');
+      if (Number(a.account_status) !== 1 && Number(a.account_status) !== 201) problems.push(`Ad account status is ${a.account_status}, not active`);
     } catch (e) {
       problems.push(`Ad account: ${(e as Error).message}`);
     }
     if (!acct.pageId) problems.push('No Facebook Page ID is set for this brand');
     else {
       try {
-        await this.graph(acct, 'GET', acct.pageId, { fields: 'name' });
+        const pg = await this.graph(acct, 'GET', acct.pageId, { fields: 'name' });
+        found.page = String(pg.name ?? '');
       } catch (e) {
-        problems.push(`Page: ${(e as Error).message}`);
+        problems.push(`Facebook Page: ${(e as Error).message}`);
       }
     }
+    if (acct.instagramId) {
+      try {
+        const ig = await this.graph(acct, 'GET', acct.instagramId, { fields: 'username' });
+        found.instagram = String(ig.username ?? '');
+      } catch (e) {
+        problems.push(`Instagram account: ${(e as Error).message}`);
+      }
+    } else problems.push('No Instagram account ID is set; ads would run on Instagram as the Facebook Page');
     if (!acct.pixelId) problems.push('No pixel ID is set; purchase-optimised ad sets need one');
-    return { ok: problems.length === 0, problems };
+    else {
+      try {
+        const px = await this.graph(acct, 'GET', acct.pixelId, { fields: 'name' });
+        found.pixel = String(px.name ?? '');
+      } catch (e) {
+        problems.push(`Pixel: ${(e as Error).message}`);
+      }
+    }
+    return { ok: problems.length === 0, problems, found };
+  }
+
+  async report(acct: AccountCtx, opts: { level: Level; range: DateRange; purchaseAction: string | null }): Promise<ReportRow[]> {
+    const key = `r:${acct.accountId}:${opts.level}:${JSON.stringify(opts.range)}:${opts.purchaseAction ?? ''}`;
+    return cached(key, async () => {
+      const edge = opts.level === 'campaign' ? 'campaigns' : opts.level === 'adset' ? 'adsets' : 'ads';
+      const objFields =
+        opts.level === 'campaign'
+          ? 'id,name,effective_status,daily_budget'
+          : opts.level === 'adset'
+            ? 'id,name,effective_status,daily_budget,campaign{id,name}'
+            : 'id,name,effective_status,adset{id,name},campaign{id,name}';
+      const [objs, rows] = await Promise.all([
+        this.all(acct, `act_${acct.accountId}/${edge}`, {
+          fields: objFields,
+          filtering: [{ field: 'effective_status', operator: 'IN', value: ['ACTIVE', 'PAUSED', 'CAMPAIGN_PAUSED', 'ADSET_PAUSED', 'IN_PROCESS', 'WITH_ISSUES', 'PENDING_REVIEW', 'DISAPPROVED'] }],
+          limit: '500'
+        }, 20),
+        this.all(acct, `act_${acct.accountId}/insights`, { level: opts.level, fields: INSIGHT_FIELDS, limit: '500', ...rangeParams(opts.range) }, 20)
+      ]);
+      const idKey = opts.level === 'campaign' ? 'campaign_id' : opts.level === 'adset' ? 'adset_id' : 'ad_id';
+      const byId = new Map(rows.map(r => [String(r[idKey]), r]));
+      const out: ReportRow[] = [];
+      const seen = new Set<string>();
+      const push = (id: string, o: J | undefined, r: J | undefined) => {
+        seen.add(id);
+        const camp = (o?.campaign as J | undefined) ?? undefined;
+        const adset = (o?.adset as J | undefined) ?? undefined;
+        out.push({
+          level: opts.level,
+          id,
+          name: String(o?.name ?? r?.[`${opts.level}_name`] ?? r?.ad_name ?? ''),
+          status: String(o?.effective_status ?? 'ARCHIVED'),
+          campaignId: String(opts.level === 'campaign' ? id : camp?.id ?? r?.campaign_id ?? ''),
+          campaignName: String(opts.level === 'campaign' ? o?.name ?? r?.campaign_name ?? '' : camp?.name ?? r?.campaign_name ?? ''),
+          adsetId: opts.level === 'campaign' ? null : String(opts.level === 'adset' ? id : adset?.id ?? r?.adset_id ?? ''),
+          adsetName: opts.level === 'campaign' ? null : String(opts.level === 'adset' ? o?.name ?? r?.adset_name ?? '' : adset?.name ?? r?.adset_name ?? ''),
+          dailyBudget: o?.daily_budget ? Number(o.daily_budget) / 100 : null,
+          m: r ? metricsFromInsight(r, opts.purchaseAction) : metricsFromInsight({}, null)
+        });
+      };
+      for (const o of objs) push(String(o.id), o, byId.get(String(o.id)));
+      // Deleted or archived objects still have numbers in the range
+      for (const [id, r] of byId) if (!seen.has(id)) push(id, undefined, r);
+      return out;
+    });
+  }
+
+  async daily(acct: AccountCtx, opts: { range: DateRange; purchaseAction: string | null }): Promise<DailyRow[]> {
+    const key = `d:${acct.accountId}:${JSON.stringify(opts.range)}:${opts.purchaseAction ?? ''}`;
+    return cached(key, async () => {
+      const rows = await this.all(
+        acct,
+        `act_${acct.accountId}/insights`,
+        { level: 'campaign', time_increment: '1', fields: `campaign_id,date_start,spend,impressions,reach,inline_link_clicks,actions,action_values`, limit: '500', ...rangeParams(opts.range) },
+        40
+      );
+      return rows.map(r => ({ date: String(r.date_start), campaignId: String(r.campaign_id), m: metricsFromInsight(r, opts.purchaseAction) }));
+    });
+  }
+
+  async placements(acct: AccountCtx): Promise<AdPlacement[]> {
+    return cached(`p:${acct.accountId}`, async () => {
+      const ads = await this.all(acct, `act_${acct.accountId}/ads`, { fields: 'id,adset_id,campaign_id,creative{actor_id,object_story_spec{page_id,instagram_user_id}}', limit: '500' }, 20);
+      return ads.map(a => {
+        const cr = (a.creative ?? {}) as { actor_id?: string; object_story_spec?: { page_id?: string; instagram_user_id?: string } };
+        return {
+          adId: String(a.id),
+          adsetId: String(a.adset_id ?? ''),
+          campaignId: String(a.campaign_id ?? ''),
+          pageId: cr.object_story_spec?.page_id ?? cr.actor_id ?? null,
+          instagramId: cr.object_story_spec?.instagram_user_id ?? null
+        };
+      });
+    });
+  }
+
+  async funds(acct: AccountCtx, fallbackName: string) {
+    const j = await this.graph(acct, 'GET', `act_${acct.accountId}`, {
+      fields: 'name,currency,account_status,disable_reason,balance,amount_spent,spend_cap,is_prepay_account,funding_source_details'
+    });
+    return fundsFromMeta(j, fallbackName);
   }
 
   async resolveInterests(acct: AccountCtx, keywords: string[]): Promise<ResolvedInterest[]> {

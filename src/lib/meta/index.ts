@@ -17,6 +17,14 @@ export function liveAllowed(account: Account): boolean {
   return process.env.META_LIVE_ENABLED === '1' && !!account?.tokenEnv && !!process.env[account.tokenEnv];
 }
 
+/**
+ * Reading numbers (dashboard, funds, access check) needs only the account's token on the server.
+ * It never changes anything in Meta, so it doesn't wait for META_LIVE_ENABLED.
+ */
+export function readAllowed(account: Account): boolean {
+  return !!account?.tokenEnv && !!process.env[account.tokenEnv];
+}
+
 export function providerFor(mode: 'demo' | 'live'): AdsProvider {
   return mode === 'live' ? new LiveProvider() : new DemoProvider();
 }
@@ -24,7 +32,7 @@ export function providerFor(mode: 'demo' | 'live'): AdsProvider {
 export function accountCtx(brand: BrandMeta, account: Account, mode: 'demo' | 'live'): AccountCtx {
   return {
     accountId: account?.metaAccountId ?? 'demo',
-    token: mode === 'live' && account?.tokenEnv ? process.env[account.tokenEnv] ?? null : null,
+    token: mode === 'live' && account?.tokenEnv ? (process.env[account.tokenEnv] ?? null) : null,
     pageId: brand.facebookPageId ?? (mode === 'demo' ? 'demo_page' : null),
     instagramId: brand.instagramId,
     pixelId: brand.pixelId ?? (mode === 'demo' ? 'demo_pixel' : null)

@@ -21,7 +21,7 @@ export async function loadPlanContext(brand: Brand, map?: LaunchMap): Promise<Pl
     products: new Map(prods.map(p => [p.id, { id: p.id, title: p.title, handle: p.handle, adCode: p.adCode, onlineUrl: p.onlineUrl, advertise: p.advertise, removed: !!p.removedAt }])),
     assets: imgs
       .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
-      .map(a => ({ id: a.id, productId: a.productId, language: a.language, kind: a.kind, aspect: a.aspect, sha256: a.sha256, title: a.title, storageKey: a.storageKey })),
+      .map(a => ({ id: a.id, productId: a.productId, language: a.language, kind: a.kind, aspect: a.aspect, sha256: a.sha256, title: a.title, storageKey: a.storageKey, route: a.route })),
     copies: copies.map(c => ({ id: c.id, productId: c.productId, language: c.language, primaryText: c.primaryText, headline: c.headline, description: c.description, cta: c.cta })),
     interestGroups: new Map(groups.map(g => [g.id, { id: g.id, name: g.name, keywords: g.keywords }])),
     map

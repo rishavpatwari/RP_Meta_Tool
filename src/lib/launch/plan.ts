@@ -25,6 +25,7 @@ export type PlanAsset = {
   sha256: string;
   title: string;
   storageKey: string;
+  route?: string | null;
 };
 export type PlanCopy = {
   id: string;
@@ -110,6 +111,7 @@ export function pickAssets(row: LaunchRowInput, assets: PlanAsset[]) {
   const notes: string[] = [];
   const eligible = assets
     .filter(a => a.productId === row.productId && (a.language === row.language || a.language === null))
+    .filter(a => !row.route || a.route === row.route)
     .sort((a, b) => {
       const lang = Number(b.language === row.language) - Number(a.language === row.language);
       if (lang) return lang;
@@ -127,13 +129,16 @@ export function pickAssets(row: LaunchRowInput, assets: PlanAsset[]) {
     picked.push(a);
   }
   if (videos) notes.push(`${videos} approved video(s) skipped: video ads come in a later step`);
+  if (row.route && !picked.length) notes.push(`No approved images from the route "${row.route}" for this product and language`);
   return { picked, notes };
 }
 
 export function planLaunch(input: LaunchInput, ctx: PlanContext): LaunchPlan {
   const map = ctx.map ?? { adsets: {}, ads: {}, creatives: {}, images: {} };
   const campaignErrors: string[] = [];
-  const campaignName = input.campaignName.trim();
+  // Campaign names start with the brand code, so a shared ad account can still be split by brand.
+  const typed = input.campaignName.trim();
+  const campaignName = !typed || typed.toUpperCase().startsWith(`${ctx.brandCode.toUpperCase()} `) ? typed : `${ctx.brandCode} | ${typed}`;
   if (!campaignName) campaignErrors.push('Give the campaign a name');
   if (!input.rows.length) campaignErrors.push('Add at least one ad set');
   if (input.rows.length > 50) campaignErrors.push('At most 50 ad sets per launch');
@@ -179,7 +184,9 @@ export function planLaunch(input: LaunchInput, ctx: PlanContext): LaunchPlan {
     const ads: PlannedAd[] = copies.length
       ? take.map((asset, i) => {
           const key = `${r.key}#${asset.sha256.slice(0, 16)}`;
-          return { key, n: i + 1, name: `${name} | #${i + 1}`, asset, copy: copies[i % copies.length], built: !!map.ads[key] };
+          // The route goes in the ad name too, so Ads Manager and the dashboard can compare routes.
+          const routeTag = asset.route ? ` | R:${asset.route.slice(0, 40)}` : '';
+          return { key, n: i + 1, name: `${name} | #${i + 1}${routeTag}`, asset, copy: copies[i % copies.length], built: !!map.ads[key] };
         })
       : [];
 

@@ -1,3 +1,6 @@
+import type { DateRange, Level, Metrics } from '../report/metrics';
+import type { AdPlacement } from '../report/attribution';
+import type { AccountFunds } from '../report/funds';
 /**
  * One interface, two implementations:
  *  - DemoProvider: a pretend Meta account kept in our own database. Nothing leaves the server.
@@ -79,17 +82,50 @@ export type AdsetInsight = {
 
 export type ResolvedInterest = { keyword: string; id: string | null; name: string | null };
 
+/** One campaign, ad set or ad with its numbers for the chosen days. */
+export type ReportRow = {
+  level: Level;
+  id: string;
+  name: string;
+  status: string;
+  campaignId: string;
+  campaignName: string;
+  adsetId: string | null;
+  adsetName: string | null;
+  /** rupees per day; ad sets (or campaigns with a campaign budget) only */
+  dailyBudget: number | null;
+  m: Metrics;
+};
+
+/** One campaign's numbers on one day (India time). */
+export type DailyRow = { date: string; campaignId: string; m: Metrics };
+
+export type AccessReport = {
+  ok: boolean;
+  problems: string[];
+  /** What the token could read, shown so the person can check it is the right account and Page. */
+  found: { account?: string; currency?: string; page?: string; instagram?: string; pixel?: string };
+};
+
 export interface AdsProvider {
   readonly mode: 'demo' | 'live';
-  /** Cheap check that the token can reach the account and page. */
-  checkAccess(acct: AccountCtx): Promise<{ ok: boolean; problems: string[] }>;
+  /** Read-only check that the token can reach the account, Page, Instagram account and pixel. */
+  checkAccess(acct: AccountCtx): Promise<AccessReport>;
   resolveInterests(acct: AccountCtx, keywords: string[]): Promise<ResolvedInterest[]>;
   uploadImage(acct: AccountCtx, data: Buffer, fileName: string): Promise<string>;
   createCampaign(acct: AccountCtx, spec: CampaignSpec, opts?: { validateOnly?: boolean }): Promise<string>;
   createAdSet(acct: AccountCtx, spec: AdSetSpec, opts?: { validateOnly?: boolean }): Promise<string>;
   /** Makes the creative and the ad (both paused). Returns both ids. */
   createAd(acct: AccountCtx, spec: AdSpec): Promise<{ creativeId: string; adId: string }>;
-  /** Read-only numbers for the dashboard. */
+  /** Read-only: campaigns, ad sets or ads with their numbers (rows with no spend included when the object exists). */
+  report(acct: AccountCtx, opts: { level: Level; range: DateRange; purchaseAction: string | null }): Promise<ReportRow[]>;
+  /** Read-only: each campaign's numbers per day, for the charts. */
+  daily(acct: AccountCtx, opts: { range: DateRange; purchaseAction: string | null }): Promise<DailyRow[]>;
+  /** Read-only: the Facebook Page and Instagram account each ad runs from, to tell brands apart in a shared account. */
+  placements(acct: AccountCtx): Promise<AdPlacement[]>;
+  /** Read-only: balance, amount due and spending limit. */
+  funds(acct: AccountCtx, fallbackName: string): Promise<AccountFunds>;
+  /** Read-only: older dashboard numbers (kept for the wastage rules). */
   insights(acct: AccountCtx, opts: { datePreset: DatePreset; purchaseAction: string | null }): Promise<{ ads: AdInsight[]; adsets: AdsetInsight[] }>;
 }
 

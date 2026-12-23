@@ -17,7 +17,8 @@ export type NewAssetInput = {
   productId?: string | null;
   angle?: string | null;
   language?: string | null;
-  source: 'shopify' | 'upload' | 'drive' | 'ai' | 'template' | 'designer' | 'ugc';
+  source: 'shopify' | 'upload' | 'drive' | 'ai' | 'template' | 'creative-studio' | 'designer' | 'ugc';
+  route?: string | null;
   externalRef?: string | null;
   notes?: string | null;
   userId?: string | null;
@@ -67,6 +68,7 @@ export async function createAsset(input: NewAssetInput) {
       aspect: detectAspect(size),
       angle: input.angle || null,
       language: input.language || null,
+      route: input.route || null,
       source: input.source,
       status: 'draft',
       version,

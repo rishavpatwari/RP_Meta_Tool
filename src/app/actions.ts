@@ -34,6 +34,8 @@ import { buildLaunch, validateLaunch } from '@/lib/launch/run';
 import { generateCopy, generateForCatalog, generateImages, suggestProductFields } from '@/lib/services/generate';
 import { LAYOUT_KEYS, SIZE_KEYS, type LayoutKey, type SizeKey } from '@/lib/creative/templates';
 import { writerLabel } from '@/lib/ai/copywriter';
+import { acceptInbox, assignInboxProduct, dismissInbox } from '@/lib/services/inbox';
+import { checkAccountAccess } from '@/lib/report/service';
 
 /** Splits a textarea into a clean list: one item per line (commas also split for short lists). */
 function lines(v: FormDataEntryValue | null, allowCommas = false): string[] {
@@ -429,6 +431,7 @@ function rowsFromForm(formData: FormData): LaunchRowInput[] {
       key: k,
       productId: /^[0-9a-f-]{36}$/i.test(f('productId')) ? f('productId') : '',
       language: f('language') || 'English',
+      route: f('route').slice(0, 120) || null,
       interestGroupId: /^[0-9a-f-]{36}$/i.test(f('interestGroupId')) ? f('interestGroupId') : null,
       states: formData.getAll(`row_${k}_states`).map(String).filter(Boolean),
       pincodes: Array.from(new Set(f('pincodes').split(/[\s,;]+/).map(s => s.trim()).filter(Boolean))).slice(0, 2000),
@@ -659,4 +662,64 @@ export async function generateCatalogAction(formData: FormData) {
   }
   revalidatePath(path);
   back(path, msg);
+}
+
+// ---------------- Ad Creative Studio inbox ----------------
+
+export async function inboxAction(formData: FormData) {
+  const { user, brand, role } = await requireBrand(str(formData.get('brand')));
+  const backTo = str(formData.get('back'));
+  const path = backTo.startsWith(`/b/${brand.slug}/`) ? backTo : `/b/${brand.slug}/inbox`;
+  if (!canEdit(role)) back(path, 'Your role can only view', 'err');
+  const ids = formData.getAll('ids').map(String).filter(id => /^[0-9a-f-]{36}$/i.test(id));
+  const op = str(formData.get('op'));
+  if (!ids.length) back(path, 'Tick at least one image first', 'err');
+  let msg: string;
+  try {
+    if (op === 'accept') {
+      const r = await acceptInbox(brand, ids, user.id);
+      msg = `Moved ${r.accepted} image(s) into the asset library as Drafts`;
+      if (r.needsProduct) msg += `. ${r.needsProduct} need a product first`;
+    } else if (op === 'dismiss') {
+      msg = `Dismissed ${await dismissInbox(brand, ids, user.id)} image(s)`;
+    } else if (op === 'assign') {
+      const productId = str(formData.get('productId'));
+      msg = `Matched ${await assignInboxProduct(brand, ids, productId, user.id)} image(s) to the product`;
+    } else {
+      back(path, 'Unknown action', 'err');
+    }
+  } catch (err) {
+    back(path, (err as Error).message, 'err');
+  }
+  revalidatePath(path);
+  back(path, msg);
+}
+
+// ---------------- Meta access check (reads only) ----------------
+
+export async function checkMetaAccessAction(formData: FormData) {
+  const { user, brand, role } = await requireBrand(str(formData.get('brand')));
+  const path = `/b/${brand.slug}/settings`;
+  if (role !== 'admin') back(path, 'Only a brand admin can check Meta access', 'err');
+  const id = str(formData.get('account'));
+  const [link] = await db
+    .select({ a: adAccounts })
+    .from(brandAdAccounts)
+    .innerJoin(adAccounts, eq(adAccounts.id, brandAdAccounts.adAccountId))
+    .where(and(eq(brandAdAccounts.brandId, brand.id), eq(brandAdAccounts.adAccountId, id)))
+    .limit(1);
+  if (!link) back(path, 'That ad account is not linked to this brand', 'err');
+  let msg: string;
+  let ok = false;
+  try {
+    const r = await checkAccountAccess(brand, link.a);
+    ok = r.ok;
+    const f = r.found;
+    const seen = [f.account && `account "${f.account}" (${f.currency})`, f.page && `Page "${f.page}"`, f.instagram && `Instagram @${f.instagram}`, f.pixel && `pixel "${f.pixel}"`].filter(Boolean).join(', ');
+    msg = `${r.ok ? 'Meta access works' : 'Meta access has problems'}${seen ? `. The token can see ${seen}` : ''}.${r.problems.length ? ` ${r.problems.join('. ')}.` : ''}`;
+  } catch (err) {
+    msg = (err as Error).message;
+  }
+  await audit({ userId: user.id, brandId: brand.id, action: 'meta_access_check', entityType: 'ad_account', entityId: id, detail: { ok } });
+  back(path, msg, ok ? 'ok' : 'err');
 }

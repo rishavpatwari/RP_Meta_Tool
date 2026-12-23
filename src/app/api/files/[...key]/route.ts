@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { eq } from 'drizzle-orm';
 import { db } from '@/db';
-import { assets, brands } from '@/db/schema';
+import { assets, brands, creativeInbox } from '@/db/schema';
 import { brandsForUser, currentUser } from '@/lib/auth';
 import { getStorage } from '@/lib/storage';
 
@@ -10,12 +10,21 @@ export async function GET(_req: Request, { params }: { params: Promise<{ key: st
   const user = await currentUser();
   if (!user) return new NextResponse('Sign in first', { status: 401 });
   const key = (await params).key.join('/');
-  const [row] = await db
+  let [row] = await db
     .select({ mime: assets.mimeType, brandId: assets.brandId, slug: brands.slug })
     .from(assets)
     .innerJoin(brands, eq(brands.id, assets.brandId))
     .where(eq(assets.storageKey, key))
     .limit(1);
+  if (!row) {
+    // Images still waiting in the Creative Studio inbox
+    [row] = await db
+      .select({ mime: creativeInbox.mimeType, brandId: creativeInbox.brandId, slug: brands.slug })
+      .from(creativeInbox)
+      .innerJoin(brands, eq(brands.id, creativeInbox.brandId))
+      .where(eq(creativeInbox.storageKey, key))
+      .limit(1);
+  }
   if (!row) return new NextResponse('Not found', { status: 404 });
   const allowed = (await brandsForUser(user)).some(b => b.brand.id === row.brandId);
   if (!allowed) return new NextResponse('Not found', { status: 404 });

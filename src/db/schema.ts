@@ -161,6 +161,8 @@ export const assets = pgTable(
     externalRef: text('external_ref'),
     sha256: text('sha256').notNull(),
     notes: text('notes'),
+    /** Creative route the image came from (Ad Creative Studio), used to filter launches and compare results. */
+    route: text('route'),
     /** Meta image hash / video id per ad account, filled in Phase 2 so a reuse never uploads twice. */
     metaRefs: jsonb('meta_refs').$type<Record<string, string>>().notNull().default({}),
     createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
@@ -198,6 +200,46 @@ export const copyVariants = pgTable(
     updatedAt: updatedAt()
   },
   t => [index('copy_brand_idx').on(t.brandId)]
+);
+
+/**
+ * Images sent by Ad Creative Studio, waiting on the product page until someone picks them.
+ * Accepting one copies it into the asset library as a Draft; dismissing keeps the record so a resend is ignored.
+ */
+export const INBOX_STATUSES = ['new', 'accepted', 'dismissed'] as const;
+export type InboxStatus = (typeof INBOX_STATUSES)[number];
+
+export const creativeInbox = pgTable(
+  'creative_inbox',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    brandId: uuid('brand_id').notNull().references(() => brands.id, { onDelete: 'cascade' }),
+    /** Null when the sender's product could not be matched; it then waits on the brand inbox for someone to pick one. */
+    productId: uuid('product_id').references(() => products.id, { onDelete: 'set null' }),
+    /** What the sender said about the product, kept for matching by hand. */
+    productRef: text('product_ref'),
+    /** The sender's own id for this image; a resend with the same id is ignored. */
+    externalId: text('external_id').notNull(),
+    source: text('source').notNull().default('creative-studio'),
+    route: text('route').notNull(),
+    language: text('language'),
+    title: text('title'),
+    storageKey: text('storage_key').notNull(),
+    mimeType: text('mime_type').notNull(),
+    bytes: integer('bytes').notNull(),
+    width: integer('width'),
+    height: integer('height'),
+    aspect: text('aspect').notNull().default('other'),
+    sha256: text('sha256').notNull(),
+    /** Reference ad, quality score and anything else the sender wants to show. Shown as text, never followed. */
+    details: jsonb('details').$type<Record<string, string | number | null>>().notNull().default({}),
+    status: text('status').$type<InboxStatus>().notNull().default('new'),
+    assetId: uuid('asset_id').references(() => assets.id, { onDelete: 'set null' }),
+    decidedBy: uuid('decided_by').references(() => users.id, { onDelete: 'set null' }),
+    decidedAt: timestamp('decided_at', { withTimezone: true }),
+    createdAt: createdAt()
+  },
+  t => [uniqueIndex('inbox_source_external_uq').on(t.brandId, t.source, t.externalId), index('inbox_brand_status_idx').on(t.brandId, t.status)]
 );
 
 /** Every status change on an asset or copy, with who did it and the warnings shown at the time. */
@@ -276,6 +318,8 @@ export type LaunchStatus = (typeof LAUNCH_STATUSES)[number];
 export type LaunchRowInput = {
   key: string;
   productId: string;
+  /** Only use images from this Creative Studio route; empty = any approved image. */
+  route?: string | null;
   language: string;
   interestGroupId: string | null;
   states: string[];

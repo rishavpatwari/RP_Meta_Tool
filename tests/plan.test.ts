@@ -19,6 +19,18 @@ function ctx(over: Partial<PlanContext> = {}): PlanContext {
 const row = (o = {}) => ({ ...newRow('r1', P, 'Hindi'), ...o });
 
 describe('launch planner', () => {
+  it('starts campaign names with the brand code so a shared account can be split', () => {
+    expect(planLaunch({ campaignName: 'Winter push', objective: 'OUTCOME_SALES', urlTags: '', rows: [row()] }, ctx()).campaignName).toBe('AV | Winter push');
+    expect(planLaunch({ campaignName: 'AV test', objective: 'OUTCOME_SALES', urlTags: '', rows: [row()] }, ctx()).campaignName).toBe('AV test');
+  });
+  it('can use only one Creative Studio route, and names the ads after it', () => {
+    const c = ctx({ assets: [asset(1, { route: 'Before-after' }), asset(2, { route: 'Doctor' }), asset(3)] });
+    const plan = planLaunch({ campaignName: 'x', objective: 'OUTCOME_SALES', urlTags: '', rows: [row({ adsCount: 3, route: 'Doctor' })] }, c);
+    expect(plan.rows[0].ads.map(a => a.asset.id)).toEqual(['a2']);
+    expect(plan.rows[0].ads[0].name).toMatch(/\| R:Doctor$/);
+    const none = planLaunch({ campaignName: 'x', objective: 'OUTCOME_SALES', urlTags: '', rows: [row({ route: 'Missing' })] }, c);
+    expect(none.rows[0].warnings.join(' ')).toMatch(/No approved images from the route "Missing"/);
+  });
   it('plans one ad per distinct approved image, up to the count asked', () => {
     const plan = planLaunch({ campaignName: 'AV test', objective: 'OUTCOME_SALES', urlTags: '', rows: [row({ adsCount: 2 })] }, ctx());
     expect(plan.buildable).toBe(true);

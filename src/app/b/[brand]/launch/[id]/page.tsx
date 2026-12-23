@@ -28,6 +28,7 @@ export default async function LaunchPage({ params, searchParams }: { params: Pro
   const groups = Array.from(ctx.interestGroups.values()).sort((a, b) => a.name.localeCompare(b.name));
   const [account] = launch.adAccountId ? await db.select().from(adAccounts).where(eq(adAccounts.id, launch.adAccountId)).limit(1) : [];
   const languages = brand.languages.length ? brand.languages : ['English', 'Hindi'];
+  const routes = Array.from(new Set(ctx.assets.map(a => a.route).filter((r): r is string => !!r))).sort();
   const editable = canEdit(role) && launch.status !== 'building';
   const canBuild = (role === 'admin' || role === 'reviewer') && (launch.mode === 'demo' || role === 'admin');
   const built = !!launch.map.campaignId;
@@ -86,6 +87,15 @@ export default async function LaunchPage({ params, searchParams }: { params: Pro
                       {Array.from(new Set([...languages, row.language])).map(l => <option key={l} value={l}>{l}</option>)}
                     </select>
                   </div>
+                  {(routes.length > 0 || row.route) && (
+                    <div style={{ flex: 1, minWidth: 150 }}>
+                      <label>Creative route</label>
+                      <select name={`row_${k}_route`} defaultValue={row.route ?? ''}>
+                        <option value="">Any route</option>
+                        {Array.from(new Set([...routes, ...(row.route ? [row.route] : [])])).map(r => <option key={r} value={r}>{r}</option>)}
+                      </select>
+                    </div>
+                  )}
                   <div style={{ flex: 2, minWidth: 180 }}>
                     <label>Interest group</label>
                     <select name={`row_${k}_interestGroupId`} defaultValue={row.interestGroupId ?? ''}>
