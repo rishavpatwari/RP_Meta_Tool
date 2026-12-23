@@ -1,0 +1,81 @@
+# RP Meta Tool
+
+One place to prepare Meta ads for **AkshayaVeda**, **Dr Nourish** and **Pepzyde Plus**.
+
+This is **Phase 1** of the plan: brands, a product catalog read live from each Shopify store, an asset and copy library, and a review queue. **Nothing in this phase sends anything to Meta, and the Shopify connection is read-only** (the code refuses to send Shopify mutations).
+
+## What it does
+
+| Area | What you can do |
+| --- | --- |
+| Brands | Switch between the three brands. Each has its own store, accounts, languages, voice and warning words. |
+| Products | Sync every product from Shopify (title, prices, photos, variants, description). Shopify webhooks keep it current; products removed from Shopify are flagged, not deleted. Add ad-only details per product: advertise yes/no, code for campaign names, claims to test, hero ingredients, audience notes, licence type. |
+| Assets | Upload images and videos, copy a product's Shopify photos in, or import a shared Google Drive folder laid out like the old tool (language subfolders, numbered files). Each file is stored once (same bytes = same asset). Size (4:5, 9:16, 1:1) is detected. Tag by product, language, angle, source. |
+| Copy | Primary text, headline, description and button per product, angle and language, with an English back-translation and the claims it makes. Editing approved copy creates a new version so the approved text stays on record. |
+| Review | Draft, In review, Approved, Retired. Editors send for review; reviewers and admins approve. Words Meta often rejects are shown as **warnings only**; the reviewer decides. Every decision is saved with who and when. |
+| Interest groups | The 36 groups from meta-unified-studio are shared by all brands as a starting point; each brand can add its own. |
+| Team | Logins with a role per brand: viewer, editor, reviewer, admin. |
+
+"Live" can only be set by the Phase 2 launch engine, never from the screens.
+
+## Stack
+
+Next.js 16 (App Router, server actions), TypeScript, Postgres with Drizzle ORM, local disk or Google Cloud Storage for files. Unit tests with Vitest.
+
+## Run it on your computer
+
+Needs Node 20.9+ and Postgres 16 (or Docker).
+
+```bash
+npm install
+docker compose up -d          # local Postgres, or point DATABASE_URL at your own
+cp .env.example .env          # then fill in SESSION_SECRET, SEED_ADMIN_EMAIL, SEED_ADMIN_PASSWORD
+npm run db:migrate
+npm run db:seed               # adds the 3 brands, the 36 interest groups and your admin login
+npm run dev                   # http://localhost:3000
+```
+
+Run the checks with `npm test` and `npm run typecheck`.
+
+## Connect a Shopify store (read-only)
+
+Shopify no longer lets you create new custom apps inside the store admin; new ones are made in the **Dev Dashboard**.
+
+1. In the store's admin, click the store name, then **View Dev Dashboard** (or **Settings > Apps > Develop apps**).
+2. **Create app > Start from Dev Dashboard**, name it (for example "RP Meta Tool"), and give it the **read_products** access scope only (add read_orders and read_discounts later for reports). Release the version and install it on the store.
+3. Copy the app's **Client ID** and **Client secret** and put them on the server (or in Google Secret Manager) as
+   `SHOPIFY_TOKEN_AKSHAYAVEDA_CLIENT_ID` and `SHOPIFY_TOKEN_AKSHAYAVEDA_CLIENT_SECRET`. The tool exchanges them for a 24-hour token and renews it itself. Never type them into the app.
+   If the store already has an older admin-created custom app, you can instead put its Admin API access token in `SHOPIFY_TOKEN_AKSHAYAVEDA`.
+4. In the tool, open the brand's **Settings** and enter the store domain (`your-store.myshopify.com`) and the name `SHOPIFY_TOKEN_AKSHAYAVEDA`. Settings shows whether the server found the credentials.
+5. Press **Sync from Shopify now** on the Products tab, or run `npm run sync:shopify -- akshayaveda`.
+6. For changes within minutes, subscribe the app to the `products/create`, `products/update` and `products/delete` webhooks, pointing to `https://<your-domain>/api/shopify/webhook/akshayaveda`. They're signed with the app's client secret, which the tool already has.
+7. Schedule a nightly full sync: `POST https://<your-domain>/api/cron/sync` with header `x-cron-secret: <CRON_SECRET>` (Google Cloud Scheduler works well).
+
+## Deploy on Google Cloud
+
+A container is included (`Dockerfile`). One simple setup:
+
+- **Cloud Run** for the app (port 8080; migrations run on start), **Cloud SQL for Postgres** for `DATABASE_URL`, a **Cloud Storage** bucket with `STORAGE_DRIVER=gcs` and `GCS_BUCKET=...`.
+- Keep `SESSION_SECRET`, Shopify tokens and webhook secrets in **Secret Manager** and expose them to the service as environment variables.
+- **Cloud Scheduler** calls `/api/cron/sync` nightly.
+
+The old tool's single-VM setup also works: `npm ci && npm run build && npm run db:migrate && npm start` behind Caddy or nginx.
+
+## Layout
+
+```
+src/db/schema.ts            tables: brands, users, brand_members, ad_accounts, products, assets, copy_variants, reviews, interest_groups, offers, audit_log, sync_runs
+src/db/data/                the 36 interest groups carried over from meta-unified-studio
+src/lib/shopify.ts          read-only Shopify Admin GraphQL client, product mapping, webhook signature check
+src/lib/services/           catalog sync, asset library (upload, Shopify photos, Drive import), review steps
+src/lib/warnings.ts         wording warnings (never blocking) and Meta length notes
+src/lib/status.ts           review lifecycle and who may do each step
+src/app/                    screens and server actions
+tests/                      unit tests
+```
+
+## Next phases
+
+- **Phase 2:** AI drafts of copy in each language with English back-translation, template images from the real Shopify photos in 4:5, 9:16 and 1:1, an ad builder, Meta's pre-check, and launch to Meta **always paused**.
+- **Phase 3:** reports by product, asset, copy and language from Meta spend and Shopify orders; Meta catalog ads fed from Shopify; AI scenes around the real pack.
+- **Phase 4:** connect Dr Nourish and Pepzyde Plus stores and accounts; per-brand auto-pilot rules, each in dry-run first.

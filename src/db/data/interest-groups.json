@@ -1,0 +1,446 @@
+[
+  {
+    "name": "Broad (No IG)",
+    "keywords": [],
+    "notes": "Broad Audience without Interest Restrictions"
+  },
+  {
+    "name": "MT V2",
+    "keywords": [
+      "Tea",
+      "Milk",
+      "Dairy",
+      "Coffee"
+    ],
+    "notes": "MT Core Beverages & Dairy"
+  },
+  {
+    "name": "MT V3",
+    "keywords": [
+      "Tea",
+      "Milk",
+      "Dairy"
+    ],
+    "notes": "MT Tea & Dairy"
+  },
+  {
+    "name": "MT IG2",
+    "keywords": [
+      "Cooking",
+      "Recipes",
+      "Taste",
+      "Taste of Home",
+      "Snack Food",
+      "Supermarket",
+      "Biscuit (baked goods)"
+    ],
+    "notes": "MT Home Cooking & Snacks"
+  },
+  {
+    "name": "MT new IG1",
+    "keywords": [
+      "Dairy Product (DP)",
+      "Biscuit",
+      "Dairy"
+    ],
+    "notes": "MT Dairy & Biscuits"
+  },
+  {
+    "name": "MT new IG2",
+    "keywords": [
+      "Taste",
+      "Taste of Home",
+      "Coffee"
+    ],
+    "notes": "MT Taste & Coffee"
+  },
+  {
+    "name": "MT IG3",
+    "keywords": [
+      "Milk",
+      "Dairy",
+      "Drive to stop diabetes 300",
+      "Healthcare and medical services"
+    ],
+    "notes": "MT Dairy & Diabetes/Healthcare"
+  },
+  {
+    "name": "MT IG4",
+    "keywords": [
+      "Tea",
+      "Matcha",
+      "Iced tea",
+      "Oolong",
+      "Black tea"
+    ],
+    "notes": "MT Tea Connoisseurs"
+  },
+  {
+    "name": "MT IG5",
+    "keywords": [
+      "Healthy diet",
+      "Human nutrition",
+      "Vitamins and nutritional supplements"
+    ],
+    "notes": "MT Nutrition & Diet"
+  },
+  {
+    "name": "MT IG6",
+    "keywords": [
+      "Strength training",
+      "Functional training",
+      "Fitness boot camp",
+      "Planet Fitness",
+      "Life Time Fitness",
+      "GoodLife Fitness",
+      "Vida Fitness"
+    ],
+    "notes": "MT Active Gym & Training"
+  },
+  {
+    "name": "MT IG7",
+    "keywords": [
+      "Sleep",
+      "Hatha yoga",
+      "Yoga Journal",
+      "Wellness",
+      "Healthy habits",
+      "Collagen"
+    ],
+    "notes": "MT Yoga & Sleep Wellness"
+  },
+  {
+    "name": "MT IG8",
+    "keywords": [
+      "Luxury watches",
+      "Luxury travel",
+      "Equinox Fitness",
+      "Away from family",
+      "MyFitnessPal"
+    ],
+    "notes": "MT Premium Fitness & Affluent"
+  },
+  {
+    "name": "1 Old",
+    "keywords": [
+      "Diet Fitness",
+      "Organic food",
+      "Healthy habits",
+      "Healthy lifestyles",
+      "Healthy diet",
+      "Natural foods",
+      "Vitamins and nutritional supplements",
+      "plant-based diet",
+      "Living Healthy",
+      "healthy eating recipes",
+      "Fitness and wellness"
+    ],
+    "notes": "AT Classic IG 1 Old"
+  },
+  {
+    "name": "1 New",
+    "keywords": [
+      "Healthy lifestyles",
+      "Vitamins and nutritional supplements",
+      "Diet Fitness",
+      "Living Healthy",
+      "Healthy habits",
+      "Plant-based diet",
+      "drive to stop diabetes 300"
+    ],
+    "notes": "AT IG 1 New (Diabetes + Diet)"
+  },
+  {
+    "name": "2",
+    "keywords": [
+      "organic food markets",
+      "nature's path organic foods",
+      "sleep",
+      "wellness",
+      "probiotics",
+      "human nutrition",
+      "health food store",
+      "healthy food",
+      "vegetarian cuisine",
+      "matcha",
+      "oolong tea",
+      "iced tea",
+      "Wellness Seekers",
+      "Healthy Eaters"
+    ],
+    "notes": "AT Organic & Gut Health"
+  },
+  {
+    "name": "3A",
+    "keywords": [
+      "Health club (fitness)",
+      "Physical exercise (fitness)",
+      "MyFitnessPal (fitness)",
+      "Strength training (fitness)",
+      "bodybuilding and fitness (fitness)",
+      "Fitness boot camp",
+      "CrossFit (fitness)",
+      "CrossFit Games",
+      "Functional Fitness",
+      "Fitness and Figure competition"
+    ],
+    "notes": "AT Intense Fitness & Gyms"
+  },
+  {
+    "name": "3D",
+    "keywords": [
+      "Hair care",
+      "Equinox Fitness",
+      "Life Time Fitness",
+      "GoodLife Fitness",
+      "Planet Fitness",
+      "anytime fitness",
+      "Vida Fitness",
+      "Lifestyle brand",
+      "Breakfast",
+      "Foodie"
+    ],
+    "notes": "AT 3D Premium Fitness & Foodie"
+  },
+  {
+    "name": "5",
+    "keywords": [
+      "black tea",
+      "herbal tea",
+      "green tea",
+      "matcha",
+      "self care",
+      "human nutrition",
+      "collagen"
+    ],
+    "notes": "AT Tea & Self Care"
+  },
+  {
+    "name": "6",
+    "keywords": [
+      "E-commerce",
+      "Shopping",
+      "Luxury goods",
+      "Online shopping",
+      "Engaged shoppers",
+      "Frequent travellers",
+      "Frequent international travellers",
+      "People in India who prefer high-value goods",
+      "People in Indonesia who prefer high-value goods"
+    ],
+    "notes": "AT Affluent Online Shoppers"
+  },
+  {
+    "name": "7",
+    "keywords": [
+      "yoga",
+      "meditations"
+    ],
+    "notes": "AT Focused Yoga & Meditation"
+  },
+  {
+    "name": "8",
+    "keywords": [
+      "Health digest",
+      "Health and wellness creators",
+      "Healthy life",
+      "Healthcare and medical services",
+      "Bubble tea",
+      "Coffee",
+      "Coffee lovers",
+      "Soup",
+      "Fruit salad",
+      "Vegetable juice",
+      "Health alternative",
+      "Healthy snacks"
+    ],
+    "notes": "AT Healthy Beverages & Creators"
+  },
+  {
+    "name": "9",
+    "keywords": [
+      "Online shopping",
+      "People in India who prefer mid- and high-value goods",
+      "Herb",
+      "Health & wellness",
+      "Tea",
+      "Personal care",
+      "Organic food",
+      "Healthy diet",
+      "Self care",
+      "Yoga Journal",
+      "Natural product"
+    ],
+    "notes": "AT Mid/High Value Herbal Buyers"
+  },
+  {
+    "name": "10",
+    "keywords": [
+      "Hatha yoga",
+      "Indian cuisine",
+      "Classical music",
+      "Cinema of India",
+      "Music of India",
+      "Away from family",
+      "Breaking news",
+      "Black tea",
+      "Personal care",
+      "Healthy habits",
+      "Plant-based diet"
+    ],
+    "notes": "AT Cultural & Away-from-Family"
+  },
+  {
+    "name": "9a",
+    "keywords": [
+      "culture of india (arts and culture)",
+      "Nature's Path Organic Foods",
+      "Organic product (food and drink)",
+      "South Indian cuisine"
+    ],
+    "notes": "AT South India & Culture"
+  },
+  {
+    "name": "9b",
+    "keywords": [
+      "Fitness and wellness",
+      "Physical exercise",
+      "Human nutrition"
+    ],
+    "notes": "AT Core Fitness & Nutrition"
+  },
+  {
+    "name": "9a+9b",
+    "keywords": [
+      "culture of india (arts and culture)",
+      "Nature's Path Organic Foods",
+      "Organic product (food and drink)",
+      "South Indian cuisine",
+      "Fitness and wellness",
+      "Physical exercise",
+      "Human nutrition"
+    ],
+    "notes": "AT Combined 9a + 9b"
+  },
+  {
+    "name": "11",
+    "keywords": [
+      "air travel",
+      "luxury vehicle",
+      "luxury travel",
+      "luxury watches",
+      "md/ceo",
+      "vice president"
+    ],
+    "notes": "AT Executives & Luxury Travel"
+  },
+  {
+    "name": "Luxury Affluent",
+    "keywords": [
+      "international travellers",
+      "pvr",
+      "multiplexes",
+      "flight tickets",
+      "hotels",
+      "high end devices",
+      "cars",
+      "high value fashion apparels accessories",
+      "luxury tags",
+      "footbrands",
+      "localities and societies",
+      "titles (vp",
+      "ceo)"
+    ],
+    "notes": "AT High-Value Luxury & Travellers"
+  },
+  {
+    "name": "16",
+    "keywords": [
+      "coffee lovers",
+      "Bubble tea",
+      "Yoga Journal",
+      "Hatha yoga",
+      "Health Digest",
+      "Health and wellness creators",
+      "Healthcare and medical services",
+      "Away from family"
+    ],
+    "notes": "AT IG 16 Wellness & Beverages"
+  },
+  {
+    "name": "18",
+    "keywords": [
+      "luxury watches",
+      "Equinox Fitness",
+      "Healthcare and medical services",
+      "Away from family"
+    ],
+    "notes": "AT IG 18 Luxury & Healthcare"
+  },
+  {
+    "name": "P 1",
+    "keywords": [
+      "Strength training",
+      "MyFitnessPal",
+      "Fitness boot camp",
+      "Nature's Path Organic Foods",
+      "Organic food markets"
+    ],
+    "notes": "AT Performance 1"
+  },
+  {
+    "name": "P 2",
+    "keywords": [
+      "sleep",
+      "Healthy life",
+      "Probiotic",
+      "Healthy food",
+      "Vegetarian cuisine"
+    ],
+    "notes": "AT Performance 2"
+  },
+  {
+    "name": "NEW 1",
+    "keywords": [
+      "Iced tea",
+      "Probiotic (diets)",
+      "Hatha yoga",
+      "Breaking news (news service)",
+      "Drive to Stop Diabetes 300"
+    ],
+    "notes": "AT New 1 (Probiotic & Diabetes)"
+  },
+  {
+    "name": "NEW 2",
+    "keywords": [
+      "coffee lovers (coffee)",
+      "Herb",
+      "Lifestyle brand",
+      "Yoga Journal",
+      "Vitamins and nutritional supplements (food supplements)"
+    ],
+    "notes": "AT New 2 (Herb & Supplements)"
+  },
+  {
+    "name": "NEW 3",
+    "keywords": [
+      "Bubble tea",
+      "Planet Fitness",
+      "Herbal tea",
+      "MyFitnessPal (fitness)",
+      "People in India who prefer mid- and high-value goods"
+    ],
+    "notes": "AT New 3 (High-Value Herbal)"
+  },
+  {
+    "name": "SP2",
+    "keywords": [
+      "culture of india",
+      "Folk music",
+      "North Indian cuisine",
+      "Cinema of India",
+      "Newspapers"
+    ],
+    "notes": "AT Special 2 North India"
+  }
+]

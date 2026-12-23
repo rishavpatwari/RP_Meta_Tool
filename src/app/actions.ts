@@ -1,0 +1,393 @@
+'use server';
+
+import { revalidatePath } from 'next/cache';
+import { redirect } from 'next/navigation';
+import { and, eq } from 'drizzle-orm';
+import { z } from 'zod';
+import { db } from '@/db';
+import {
+  adAccounts,
+  assets,
+  brandAdAccounts,
+  brandMembers,
+  brands,
+  copyVariants,
+  interestGroups,
+  products,
+  users,
+  BRAND_ROLES,
+  ITEM_STATUSES,
+  LICENCE_TYPES
+} from '@/db/schema';
+import { canEdit, endSession, requireAdmin, requireBrand, startSession } from '@/lib/auth';
+import { hashPassword, verifyPassword } from '@/lib/passwords';
+import { audit } from '@/lib/audit';
+import { syncBrandCatalog } from '@/lib/services/catalog';
+import { createAsset, importDriveFolder, importShopifyImages } from '@/lib/services/assets';
+import { changeStatus } from '@/lib/services/review';
+
+/** Splits a textarea into a clean list: one item per line (commas also split for short lists). */
+function lines(v: FormDataEntryValue | null, allowCommas = false): string[] {
+  const re = allowCommas ? /[\n,]+/ : /\n+/;
+  return String(v ?? '')
+    .split(re)
+    .map(s => s.trim())
+    .filter(Boolean);
+}
+function str(v: FormDataEntryValue | null): string {
+  return String(v ?? '').trim();
+}
+function back(path: string, msg: string, kind: 'ok' | 'err' = 'ok'): never {
+  const sep = path.includes('?') ? '&' : '?';
+  redirect(`${path}${sep}${kind}=${encodeURIComponent(msg)}`);
+}
+
+// ---------------- login ----------------
+
+export async function loginAction(formData: FormData) {
+  const email = str(formData.get('email')).toLowerCase();
+  const password = String(formData.get('password') ?? '');
+  const [u] = await db.select().from(users).where(eq(users.email, email)).limit(1);
+  if (!u || !u.active || !verifyPassword(password, u.passHash)) back('/login', 'Email or password is wrong', 'err');
+  await startSession(u.id);
+  await audit({ userId: u.id, action: 'login', entityType: 'user', entityId: u.id });
+  redirect('/');
+}
+
+export async function logoutAction() {
+  await endSession();
+  redirect('/login');
+}
+
+// ---------------- catalog ----------------
+
+export async function syncCatalogAction(formData: FormData) {
+  const { user, brand, role } = await requireBrand(str(formData.get('brand')));
+  const path = `/b/${brand.slug}/products`;
+  if (!canEdit(role)) back(path, 'Your role can only view', 'err');
+  let msg: string;
+  try {
+    const c = await syncBrandCatalog(brand);
+    await audit({ userId: user.id, brandId: brand.id, action: 'shopify_sync', entityType: 'brand', entityId: brand.id, detail: c });
+    msg = `Synced ${c.seen} products: ${c.created} new, ${c.updated} updated, ${c.removed} no longer in Shopify`;
+  } catch (err) {
+    back(path, (err as Error).message, 'err');
+  }
+  revalidatePath(path);
+  back(path, msg);
+}
+
+const productFields = z.object({
+  adCode: z.string().max(20),
+  claimsToTest: z.array(z.string().max(300)).max(50),
+  heroIngredients: z.array(z.string().max(100)).max(50),
+  audienceNotes: z.string().max(4000),
+  licenceType: z.enum([...LICENCE_TYPES, '']),
+  priority: z.coerce.number().int().min(0).max(100),
+  advertise: z.boolean()
+});
+
+export async function saveProductAdFieldsAction(formData: FormData) {
+  const { user, brand, role } = await requireBrand(str(formData.get('brand')));
+  const id = str(formData.get('id'));
+  const path = `/b/${brand.slug}/products/${id}`;
+  if (!canEdit(role)) back(path, 'Your role can only view', 'err');
+  const parsed = productFields.safeParse({
+    adCode: str(formData.get('adCode')).toUpperCase(),
+    claimsToTest: lines(formData.get('claimsToTest')),
+    heroIngredients: lines(formData.get('heroIngredients'), true),
+    audienceNotes: str(formData.get('audienceNotes')),
+    licenceType: str(formData.get('licenceType')),
+    priority: str(formData.get('priority')) || '0',
+    advertise: formData.get('advertise') === 'on'
+  });
+  if (!parsed.success) back(path, parsed.error.issues.map(i => `${i.path.join('.')}: ${i.message}`).join('; '), 'err');
+  const v = parsed.data;
+  await db
+    .update(products)
+    .set({ ...v, adCode: v.adCode || null, audienceNotes: v.audienceNotes || null, licenceType: v.licenceType || null, updatedAt: new Date() })
+    .where(and(eq(products.id, id), eq(products.brandId, brand.id)));
+  await audit({ userId: user.id, brandId: brand.id, action: 'product_ad_fields', entityType: 'product', entityId: id, detail: v });
+  revalidatePath(path);
+  back(path, 'Saved');
+}
+
+export async function importShopifyImagesAction(formData: FormData) {
+  const { user, brand, role } = await requireBrand(str(formData.get('brand')));
+  const id = str(formData.get('id'));
+  const path = `/b/${brand.slug}/products/${id}`;
+  if (!canEdit(role)) back(path, 'Your role can only view', 'err');
+  let msg: string;
+  try {
+    const r = await importShopifyImages(brand, id, user.id);
+    msg = `Added ${r.added} Shopify photos as drafts${r.skipped ? `, ${r.skipped} were already in the library` : ''}`;
+  } catch (err) {
+    back(path, (err as Error).message, 'err');
+  }
+  revalidatePath(path);
+  back(path, msg);
+}
+
+// ---------------- assets ----------------
+
+export async function uploadAssetsAction(formData: FormData) {
+  const { user, brand, role } = await requireBrand(str(formData.get('brand')));
+  const path = `/b/${brand.slug}/assets`;
+  if (!canEdit(role)) back(path, 'Your role can only view', 'err');
+  const files = formData.getAll('files').filter((f): f is File => typeof f === 'object' && f !== null && 'arrayBuffer' in f && f.size > 0);
+  if (!files.length) back(path, 'Choose at least one file', 'err');
+  const productId = str(formData.get('productId')) || null;
+  const source = (str(formData.get('source')) || 'upload') as 'upload' | 'designer' | 'ugc' | 'ai';
+  let added = 0;
+  let dup = 0;
+  const errors: string[] = [];
+  for (const f of files) {
+    try {
+      const r = await createAsset({
+        brand,
+        data: Buffer.from(await f.arrayBuffer()),
+        fileName: f.name,
+        mimeType: f.type,
+        productId,
+        angle: str(formData.get('angle')) || null,
+        language: str(formData.get('language')) || null,
+        source: ['upload', 'designer', 'ugc', 'ai'].includes(source) ? source : 'upload',
+        userId: user.id
+      });
+      if (r.duplicate) dup++;
+      else added++;
+    } catch (err) {
+      errors.push((err as Error).message);
+    }
+  }
+  await audit({ userId: user.id, brandId: brand.id, action: 'asset_upload', entityType: 'asset', detail: { added, dup, errors } });
+  revalidatePath(path);
+  const msg = `Added ${added} file(s) as drafts${dup ? `, ${dup} already in the library` : ''}${errors.length ? `. Skipped: ${errors.join('; ')}` : ''}`;
+  back(path, msg, errors.length && !added ? 'err' : 'ok');
+}
+
+export async function importDriveAction(formData: FormData) {
+  const { user, brand, role } = await requireBrand(str(formData.get('brand')));
+  const path = `/b/${brand.slug}/assets`;
+  if (!canEdit(role)) back(path, 'Your role can only view', 'err');
+  let msg: string;
+  try {
+    const r = await importDriveFolder(brand, str(formData.get('folder')), { productId: str(formData.get('productId')) || null, userId: user.id });
+    await audit({ userId: user.id, brandId: brand.id, action: 'drive_import', entityType: 'asset', detail: r });
+    msg = `Found ${r.found} files: ${r.added} added, ${r.skipped} already here${r.errors.length ? `, ${r.errors.length} failed` : ''}${r.truncated ? '. Stopped at 300; run again for the rest' : ''}`;
+  } catch (err) {
+    back(path, (err as Error).message, 'err');
+  }
+  revalidatePath(path);
+  back(path, msg);
+}
+
+export async function updateAssetTagsAction(formData: FormData) {
+  const { user, brand, role } = await requireBrand(str(formData.get('brand')));
+  const id = str(formData.get('id'));
+  const path = str(formData.get('returnTo')) || `/b/${brand.slug}/assets`;
+  if (!canEdit(role)) back(path, 'Your role can only view', 'err');
+  const set = {
+    title: str(formData.get('title')).slice(0, 200) || 'Untitled',
+    productId: str(formData.get('productId')) || null,
+    angle: str(formData.get('angle')) || null,
+    language: str(formData.get('language')) || null,
+    notes: str(formData.get('notes')) || null,
+    updatedAt: new Date()
+  };
+  await db.update(assets).set(set).where(and(eq(assets.id, id), eq(assets.brandId, brand.id)));
+  await audit({ userId: user.id, brandId: brand.id, action: 'asset_tags', entityType: 'asset', entityId: id, detail: set });
+  revalidatePath(path);
+  back(path, 'Saved');
+}
+
+// ---------------- copy ----------------
+
+const copySchema = z.object({
+  productId: z.string().uuid().nullable(),
+  angle: z.string().max(100).nullable(),
+  language: z.string().min(1).max(40),
+  primaryText: z.string().min(1, 'Primary text is needed').max(2200),
+  headline: z.string().max(255),
+  description: z.string().max(255),
+  cta: z.string().max(40),
+  backTranslation: z.string().max(4000).nullable(),
+  claims: z.array(z.string().max(300)).max(20)
+});
+
+export async function saveCopyAction(formData: FormData) {
+  const { user, brand, role } = await requireBrand(str(formData.get('brand')));
+  const id = str(formData.get('id'));
+  const path = `/b/${brand.slug}/copy`;
+  if (!canEdit(role)) back(path, 'Your role can only view', 'err');
+  const parsed = copySchema.safeParse({
+    productId: str(formData.get('productId')) || null,
+    angle: str(formData.get('angle')) || null,
+    language: str(formData.get('language')) || 'English',
+    primaryText: str(formData.get('primaryText')),
+    headline: str(formData.get('headline')),
+    description: str(formData.get('description')),
+    cta: str(formData.get('cta')) || 'ORDER_NOW',
+    backTranslation: str(formData.get('backTranslation')) || null,
+    claims: lines(formData.get('claims'))
+  });
+  if (!parsed.success) back(path, parsed.error.issues.map(i => i.message).join('; '), 'err');
+  if (id) {
+    // Editing approved or live copy makes a new version, so what was approved stays on record.
+    const [cur] = await db.select().from(copyVariants).where(and(eq(copyVariants.id, id), eq(copyVariants.brandId, brand.id))).limit(1);
+    if (!cur) back(path, 'Copy not found', 'err');
+    if (cur.status === 'draft') {
+      await db.update(copyVariants).set({ ...parsed.data, updatedAt: new Date() }).where(eq(copyVariants.id, id));
+      await audit({ userId: user.id, brandId: brand.id, action: 'copy_edit', entityType: 'copy', entityId: id });
+    } else {
+      const [nv] = await db
+        .insert(copyVariants)
+        .values({ ...parsed.data, brandId: brand.id, source: 'manual', status: 'draft', version: cur.version + 1, parentId: cur.id, createdBy: user.id })
+        .returning({ id: copyVariants.id });
+      await audit({ userId: user.id, brandId: brand.id, action: 'copy_new_version', entityType: 'copy', entityId: nv.id, detail: { parentId: cur.id } });
+    }
+  } else {
+    const [c] = await db
+      .insert(copyVariants)
+      .values({ ...parsed.data, brandId: brand.id, source: 'manual', createdBy: user.id })
+      .returning({ id: copyVariants.id });
+    await audit({ userId: user.id, brandId: brand.id, action: 'copy_create', entityType: 'copy', entityId: c.id });
+  }
+  revalidatePath(path);
+  back(path, 'Saved as draft');
+}
+
+// ---------------- review ----------------
+
+export async function changeStatusAction(formData: FormData) {
+  const { user, brand, role } = await requireBrand(str(formData.get('brand')));
+  const path = str(formData.get('returnTo')) || `/b/${brand.slug}/review`;
+  const to = str(formData.get('to'));
+  const itemType = str(formData.get('itemType'));
+  if (!(ITEM_STATUSES as readonly string[]).includes(to) || (itemType !== 'asset' && itemType !== 'copy')) back(path, 'Unknown step', 'err');
+  try {
+    await changeStatus({
+      brand,
+      role,
+      userId: user.id,
+      itemType,
+      itemId: str(formData.get('id')),
+      to: to as (typeof ITEM_STATUSES)[number],
+      note: str(formData.get('note')) || undefined
+    });
+  } catch (err) {
+    back(path, (err as Error).message, 'err');
+  }
+  revalidatePath(path);
+  back(path, 'Updated');
+}
+
+// ---------------- settings ----------------
+
+export async function saveBrandSettingsAction(formData: FormData) {
+  const { user, brand, role } = await requireBrand(str(formData.get('brand')));
+  const path = `/b/${brand.slug}/settings`;
+  if (role !== 'admin') back(path, 'Only a brand admin can change settings', 'err');
+  const envName = (v: string) => (v && !/^[A-Z][A-Z0-9_]{2,100}$/.test(v) ? null : v);
+  const tokenEnv = envName(str(formData.get('shopifyTokenEnv')));
+  const hookEnv = envName(str(formData.get('shopifyWebhookSecretEnv')));
+  if (tokenEnv === null || hookEnv === null) back(path, 'Secret names must be like SHOPIFY_TOKEN_AKSHAYAVEDA (capitals, digits, _). Never paste the secret itself here.', 'err');
+  const set = {
+    name: str(formData.get('name')) || brand.name,
+    code: (str(formData.get('code')) || brand.code).toUpperCase().slice(0, 8),
+    website: str(formData.get('website')) || null,
+    shopifyDomain: str(formData.get('shopifyDomain')) || null,
+    shopifyTokenEnv: tokenEnv || null,
+    shopifyWebhookSecretEnv: hookEnv || null,
+    facebookPageId: str(formData.get('facebookPageId')) || null,
+    instagramId: str(formData.get('instagramId')) || null,
+    pixelId: str(formData.get('pixelId')) || null,
+    languages: lines(formData.get('languages'), true),
+    voice: str(formData.get('voice')) || null,
+    warningWords: lines(formData.get('warningWords'), true),
+    updatedAt: new Date()
+  };
+  try {
+    await db.update(brands).set(set).where(eq(brands.id, brand.id));
+  } catch (err) {
+    back(path, /unique/i.test((err as Error).message) ? 'That brand code is already used by another brand' : (err as Error).message, 'err');
+  }
+  await audit({ userId: user.id, brandId: brand.id, action: 'brand_settings', entityType: 'brand', entityId: brand.id, detail: set });
+  revalidatePath(path);
+  back(path, 'Saved');
+}
+
+export async function linkAdAccountAction(formData: FormData) {
+  const { user, brand, role } = await requireBrand(str(formData.get('brand')));
+  const path = `/b/${brand.slug}/settings`;
+  if (role !== 'admin') back(path, 'Only a brand admin can change settings', 'err');
+  const metaId = str(formData.get('metaAccountId')).replace(/^act_/, '');
+  if (!/^\d{6,20}$/.test(metaId)) back(path, 'Ad account ID should be the number from Ads Manager (act_ prefix optional)', 'err');
+  const tokenEnv = str(formData.get('tokenEnv'));
+  if (tokenEnv && !/^[A-Z][A-Z0-9_]{2,100}$/.test(tokenEnv)) back(path, 'Token name must be like META_TOKEN_MAIN. Never paste the token itself here.', 'err');
+  const [acct] = await db
+    .insert(adAccounts)
+    .values({ metaAccountId: metaId, name: str(formData.get('name')) || `act_${metaId}`, tokenEnv: tokenEnv || null })
+    .onConflictDoUpdate({ target: adAccounts.metaAccountId, set: { name: str(formData.get('name')) || `act_${metaId}`, tokenEnv: tokenEnv || null } })
+    .returning();
+  await db.insert(brandAdAccounts).values({ brandId: brand.id, adAccountId: acct.id }).onConflictDoNothing();
+  await audit({ userId: user.id, brandId: brand.id, action: 'ad_account_link', entityType: 'ad_account', entityId: acct.id });
+  revalidatePath(path);
+  back(path, 'Ad account linked. Nothing is sent to Meta in this phase.');
+}
+
+export async function addInterestGroupAction(formData: FormData) {
+  const { user, brand, role } = await requireBrand(str(formData.get('brand')));
+  const path = `/b/${brand.slug}/settings`;
+  if (!canEdit(role)) back(path, 'Your role can only view', 'err');
+  const name = str(formData.get('name'));
+  if (!name) back(path, 'Give the group a name', 'err');
+  const [g] = await db
+    .insert(interestGroups)
+    .values({ brandId: brand.id, name, keywords: lines(formData.get('keywords'), true), notes: str(formData.get('notes')) || null })
+    .returning({ id: interestGroups.id });
+  await audit({ userId: user.id, brandId: brand.id, action: 'interest_group_add', entityType: 'interest_group', entityId: g.id });
+  revalidatePath(path);
+  back(path, 'Interest group added');
+}
+
+export async function setMemberAction(formData: FormData) {
+  const admin = await requireAdmin();
+  const { brand } = await requireBrand(str(formData.get('brand')));
+  const path = `/b/${brand.slug}/settings`;
+  const email = str(formData.get('email')).toLowerCase();
+  const role = str(formData.get('role'));
+  const [u] = await db.select().from(users).where(eq(users.email, email)).limit(1);
+  if (!u) back(path, 'No login with that email yet. Create it under Team first.', 'err');
+  if (role === 'remove') {
+    await db.delete(brandMembers).where(and(eq(brandMembers.userId, u.id), eq(brandMembers.brandId, brand.id)));
+  } else {
+    if (!(BRAND_ROLES as readonly string[]).includes(role)) back(path, 'Unknown role', 'err');
+    await db
+      .insert(brandMembers)
+      .values({ userId: u.id, brandId: brand.id, role: role as (typeof BRAND_ROLES)[number] })
+      .onConflictDoUpdate({ target: [brandMembers.userId, brandMembers.brandId], set: { role: role as (typeof BRAND_ROLES)[number] } });
+  }
+  await audit({ userId: admin.id, brandId: brand.id, action: 'member_role', entityType: 'user', entityId: u.id, detail: { role } });
+  revalidatePath(path);
+  back(path, 'Access updated');
+}
+
+export async function createUserAction(formData: FormData) {
+  const admin = await requireAdmin();
+  const email = str(formData.get('email')).toLowerCase();
+  const password = String(formData.get('password') ?? '');
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) back('/team', 'Enter a valid email', 'err');
+  if (password.length < 10) back('/team', 'Password needs at least 10 characters', 'err');
+  try {
+    const [u] = await db
+      .insert(users)
+      .values({ email, name: str(formData.get('name')) || email, passHash: hashPassword(password), isAdmin: formData.get('isAdmin') === 'on' })
+      .returning({ id: users.id });
+    await audit({ userId: admin.id, action: 'user_create', entityType: 'user', entityId: u.id });
+  } catch (err) {
+    back('/team', /unique/i.test((err as Error).message) ? 'That email already has a login' : (err as Error).message, 'err');
+  }
+  revalidatePath('/team');
+  back('/team', 'Login created. Give them access to brands in each brand\u2019s Settings.');
+}
