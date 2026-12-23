@@ -1,6 +1,6 @@
 # Connecting your real Meta ad account
 
-Dr Nourish and AkshayaVeda share one Meta ad account and each has its own Facebook Page and Instagram account. The tool handles that: link the same ad account to both brands, and give each brand its own Page, Instagram account and pixel.
+Dr Nourish and AkshayaVeda share one Meta ad account, **Dr. Nourish - IN** (`act_1038702262122111`), and each has its own Facebook Page and Instagram account. The tool handles that: link the same ad account to both brands, and give each brand its own Page, Instagram account and pixel.
 
 **What switching on does, step by step**
 - With the token saved, the tool **reads**: the dashboard shows real numbers, the Funds view shows the balance, and **Check Meta access** works. Nothing in Meta changes.
@@ -12,7 +12,7 @@ Do this in the business portfolio that owns the shared ad account, at business.f
 
 1. **Users → System users → Add.** Name it `RP Meta Tool`, role **Employee**.
 2. **Assign assets** to it:
-   - **Ad account:** the shared account, with **Manage ad account** (full control). The tool needs this to read numbers and, later, to build paused campaigns.
+   - **Ad account:** Dr. Nourish - IN (`1038702262122111`), with **Manage ad account** (full control). The tool needs this to read numbers and, later, to build paused campaigns.
    - **Pages:** the Dr Nourish Page and the AkshayaVeda Page, with permission to create ads.
    - **Instagram accounts:** both brands' accounts.
    - **Datasets (pixels):** each brand's pixel.
@@ -39,7 +39,7 @@ gcloud run services update rp-meta-tool --region=asia-south1 --update-secrets=ME
 For **AkshayaVeda > Settings**, then again for **Dr Nourish > Settings**:
 
 1. **Facebook Page ID**, **Instagram account ID** and **Pixel ID** for that brand. In Business Settings: Accounts → Pages (or Instagram accounts) → click the item, and the ID shows at the top. The pixel's ID is in Events Manager.
-2. **Meta ad accounts → Link account:** the shared account's number (with or without `act_`), a name, and token name `META_TOKEN_MAIN`. Use the same number in both brands.
+2. **Meta ad accounts → Link account:** ad account ID `1038702262122111`, name `Dr. Nourish - IN`, token name `META_TOKEN_MAIN`. Enter exactly the same in both brands; the tool keeps one account and shows it as shared.
 3. Press **Check Meta access**. It lists the account, Page, Instagram account and pixel the token can see, or says what's missing.
 
 ## 4. How the dashboard splits the shared account by brand
