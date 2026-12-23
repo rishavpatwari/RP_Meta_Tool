@@ -1,9 +1,10 @@
+import { SubmitButton } from '@/components/submit';
 import Link from 'next/link';
 import { and, asc, desc, eq, ilike, isNotNull, isNull } from 'drizzle-orm';
 import { db } from '@/db';
 import { products } from '@/db/schema';
 import { canEdit, requireBrand } from '@/lib/auth';
-import { syncCatalogAction } from '@/app/actions';
+import { syncCatalogAction, generateCatalogAction } from '@/app/actions';
 import { Flash, money, type SearchParams } from '@/components/ui';
 
 export default async function ProductsPage({ params, searchParams }: { params: Promise<{ brand: string }>; searchParams: SearchParams }) {
@@ -31,10 +32,16 @@ export default async function ProductsPage({ params, searchParams }: { params: P
           <p className="muted small">Read from Shopify. Shopify fields refresh on every sync; your ad fields are kept.</p>
         </div>
         {canEdit(role) && (
-          <form action={syncCatalogAction}>
-            <input type="hidden" name="brand" value={brand.slug} />
-            <button className="primary" disabled={!brand.shopifyDomain}>Sync from Shopify now</button>
-          </form>
+          <div className="row">
+            <form action={generateCatalogAction}>
+              <input type="hidden" name="brand" value={brand.slug} />
+              <SubmitButton working="Drafting, this takes a minute or two…">Draft copy and images for products marked Advertise</SubmitButton>
+            </form>
+            <form action={syncCatalogAction}>
+              <input type="hidden" name="brand" value={brand.slug} />
+              <button className="primary" disabled={!brand.shopifyDomain}>Sync from Shopify now</button>
+            </form>
+          </div>
         )}
       </div>
       <Flash searchParams={searchParams} />

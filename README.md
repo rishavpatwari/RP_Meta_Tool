@@ -93,8 +93,24 @@ src/app/                    screens and server actions
 tests/                      unit tests
 ```
 
+## AI copy and ad images (Phase 2)
+
+On each product page:
+
+- **Fill empty fields from the Shopify description**: hero ingredients, who it's for and claims to test. Only empty fields are filled.
+- **Write ad copy with AI**: pick languages, angles and how many drafts. Claude writes each draft in the language itself (Hindi in Devanagari), with an English back-translation for reviewers. It uses your "claims to test" as written and doesn't invent reviews, numbers, doctor names or before-and-after results. Wording warnings still show on Review.
+- **Make ad images**: three layouts (product and price, big offer, three benefits) in 4:5, 1:1 and 9:16, from a Shopify photo or a library image, in the brand colours set under Settings. On 9:16 the top 14% and bottom 25% stay clear for Meta's buttons.
+
+The Products tab has **Draft copy and images for products marked Advertise**, which does three products per press and skips products that already have AI drafts.
+
+Everything lands as a **Draft** for review. Nothing is sent to Meta.
+
+Without `ANTHROPIC_API_KEY` the copy is clearly labelled demo wording, so the screens work before a key exists. With it, drafts come from `claude-opus-5-6` at medium effort (`AI_MODEL`, `AI_EFFORT` change that); if Claude declines a request, the API retries it on another Claude model. Get a key at platform.claude.com (API keys) and store it in Secret Manager, as in [docs/DEPLOY-GCP.md](docs/DEPLOY-GCP.md). Expect roughly 10 to 20 US cents per product each time drafts are written. The default model needs the Anthropic organization to keep request data for 30 days (the standard setting).
+
+Images need the Noto fonts; the Docker image installs `fonts-noto-core`. For local work, install the Noto Sans and Noto Sans Devanagari fonts.
+
 ## Next phases
 
-- **Phase 2:** AI drafts of copy in each language with English back-translation, template images from the real Shopify photos in 4:5, 9:16 and 1:1, an ad builder, Meta's pre-check, and launch to Meta **always paused**.
+- **Phase 2 (done):** AI copy drafts, template images, launch planner with Meta's pre-check, always paused. Still to come: AI scenes around the real pack, video.
 - **Phase 3:** reports by product, asset, copy and language from Meta spend and Shopify orders; Meta catalog ads fed from Shopify; AI scenes around the real pack.
 - **Phase 4:** connect Dr Nourish and Pepzyde Plus stores and accounts; per-brand auto-pilot rules, each in dry-run first.

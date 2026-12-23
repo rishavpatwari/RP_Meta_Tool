@@ -1,3 +1,4 @@
+import { DEFAULT_COLORS } from '@/lib/creative/templates';
 import { and, asc, eq, isNull, or } from 'drizzle-orm';
 import { db } from '@/db';
 import { adAccounts, brandAdAccounts, brandMembers, interestGroups, users, BRAND_ROLES } from '@/db/schema';
@@ -65,6 +66,15 @@ export default async function SettingsPage({ params, searchParams }: { params: P
             <input type="text" name="languages" defaultValue={brand.languages.join(', ')} />
             <label>Brand voice (how ads should sound)</label>
             <textarea name="voice" defaultValue={brand.voice ?? ''} />
+            <label>Colours for ad images (leave blank for the default green and gold)</label>
+            <div className="row">
+              {([['primary', 'Main'], ['accent', 'Button'], ['background', 'Background'], ['text', 'Text'], ['onPrimary', 'Text on main colour']] as const).map(([k, label]) => (
+                <div key={k} style={{ flex: 1 }}>
+                  <label className="small">{label}</label>
+                  <input type="text" name={`color_${k}`} defaultValue={(brand.colors as Record<string, string>)[k] ?? ''} placeholder={DEFAULT_COLORS[k]} pattern="#[0-9a-fA-F]{6}" />
+                </div>
+              ))}
+            </div>
             <label>Extra warning words (comma-separated; flagged, never blocked)</label>
             <input type="text" name="warningWords" defaultValue={brand.warningWords.join(', ')} />
             {isBrandAdmin && <p><button className="primary">Save brand</button></p>}

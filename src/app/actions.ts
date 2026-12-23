@@ -31,6 +31,8 @@ import { liveAllowed } from '@/lib/meta';
 import { normalizeRules } from '@/lib/rules/wastage';
 import { newRow } from '@/lib/launch/plan';
 import { buildLaunch, validateLaunch } from '@/lib/launch/run';
+import { generateCopy, generateForCatalog, generateImages, suggestProductFields } from '@/lib/services/generate';
+import { LAYOUT_KEYS, SIZE_KEYS, type LayoutKey, type SizeKey } from '@/lib/creative/templates';
 
 /** Splits a textarea into a clean list: one item per line (commas also split for short lists). */
 function lines(v: FormDataEntryValue | null, allowCommas = false): string[] {
@@ -309,6 +311,7 @@ export async function saveBrandSettingsAction(formData: FormData) {
     instagramId: str(formData.get('instagramId')) || null,
     pixelId: str(formData.get('pixelId')) || null,
     languages: lines(formData.get('languages'), true),
+    colors: brandColors(formData),
     voice: str(formData.get('voice')) || null,
     warningWords: lines(formData.get('warningWords'), true),
     updatedAt: new Date()
@@ -321,6 +324,15 @@ export async function saveBrandSettingsAction(formData: FormData) {
   await audit({ userId: user.id, brandId: brand.id, action: 'brand_settings', entityType: 'brand', entityId: brand.id, detail: set });
   revalidatePath(path);
   back(path, 'Saved');
+}
+
+function brandColors(formData: FormData): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const k of ['primary', 'accent', 'background', 'text', 'onPrimary']) {
+    const v = str(formData.get(`color_${k}`));
+    if (/^#[0-9a-f]{6}$/i.test(v)) out[k] = v;
+  }
+  return out;
 }
 
 export async function linkAdAccountAction(formData: FormData) {
@@ -547,4 +559,103 @@ export async function saveRulesAction(formData: FormData) {
   await audit({ userId: user.id, brandId: brand.id, action: 'ad_rules', entityType: 'brand', entityId: brand.id, detail: rules });
   revalidatePath(path);
   back(path, 'Rules saved');
+}
+
+// ---------------- AI copy and ad images (Phase 2) ----------------
+
+export async function generateCopyAction(formData: FormData) {
+  const { user, brand, role } = await requireBrand(str(formData.get('brand')));
+  const id = str(formData.get('id'));
+  const path = `/b/${brand.slug}/products/${id}`;
+  if (!canEdit(role)) back(path, 'Your role can only view', 'err');
+  let msg: string;
+  try {
+    const r = await generateCopy(
+      brand,
+      id,
+      {
+        languages: formData.getAll('languages').map(String),
+        angles: formData.getAll('angles').map(String),
+        perAngle: Number(str(formData.get('perAngle')) || '1'),
+        offer: str(formData.get('offer')).slice(0, 200) || undefined,
+        notes: str(formData.get('notes')).slice(0, 1000) || undefined
+      },
+      user.id
+    );
+    msg = r.writer === 'claude' ? `Claude wrote ${r.added} drafts. They are on the Review tab.` : `Added ${r.added} demo drafts (sample wording; set ANTHROPIC_API_KEY on the server for real drafts)`;
+  } catch (err) {
+    back(path, (err as Error).message, 'err');
+  }
+  revalidatePath(path);
+  back(path, msg);
+}
+
+export async function suggestFieldsAction(formData: FormData) {
+  const { user, brand, role } = await requireBrand(str(formData.get('brand')));
+  const id = str(formData.get('id'));
+  const path = `/b/${brand.slug}/products/${id}`;
+  if (!canEdit(role)) back(path, 'Your role can only view', 'err');
+  let msg: string;
+  try {
+    const r = await suggestProductFields(brand, id, user.id);
+    msg = r.filled.length ? `Filled ${r.filled.length} empty field(s) from the Shopify description. Check them and save.` : 'Nothing to fill: those fields already have text, or the description says nothing about them';
+  } catch (err) {
+    back(path, (err as Error).message, 'err');
+  }
+  revalidatePath(path);
+  back(path, msg);
+}
+
+export async function generateImagesAction(formData: FormData) {
+  const { user, brand, role } = await requireBrand(str(formData.get('brand')));
+  const id = str(formData.get('id'));
+  const path = `/b/${brand.slug}/products/${id}`;
+  if (!canEdit(role)) back(path, 'Your role can only view', 'err');
+  let msg: string;
+  try {
+    const r = await generateImages(
+      brand,
+      id,
+      {
+        photo: str(formData.get('photo')) || undefined,
+        layouts: formData.getAll('layouts').map(String).filter((l): l is LayoutKey => (LAYOUT_KEYS as string[]).includes(l)),
+        sizes: formData.getAll('sizes').map(String).filter((s): s is SizeKey => (SIZE_KEYS as string[]).includes(s)),
+        language: str(formData.get('language')) || 'English',
+        headline: str(formData.get('headline')).slice(0, 120) || undefined,
+        subline: str(formData.get('subline')).slice(0, 120) || undefined,
+        offer: str(formData.get('offer')).slice(0, 60) || undefined,
+        benefits: lines(formData.get('benefits')).slice(0, 3).map(b => b.slice(0, 80)),
+        cta: str(formData.get('cta')) || undefined,
+        angle: str(formData.get('angle')) || undefined
+      },
+      user.id
+    );
+    msg = `Made ${r.added} ad image(s) as drafts${r.duplicates ? `, ${r.duplicates} matched images already in the library` : ''}${r.hadPhoto ? '' : '. This product has no photo, so the images have none'}`;
+  } catch (err) {
+    back(path, (err as Error).message, 'err');
+  }
+  revalidatePath(path);
+  back(path, msg);
+}
+
+export async function generateCatalogAction(formData: FormData) {
+  const { user, brand, role } = await requireBrand(str(formData.get('brand')));
+  const path = `/b/${brand.slug}/products`;
+  if (!canEdit(role)) back(path, 'Your role can only view', 'err');
+  let msg: string;
+  try {
+    const r = await generateForCatalog(brand, user.id);
+    if (!r.results.length) msg = 'Every product marked "Advertise" already has AI drafts';
+    else {
+      const ok = r.results.filter(x => !x.error);
+      const failed = r.results.filter(x => x.error);
+      msg = `Drafted ${ok.length} product(s): ${ok.reduce((n, x) => n + x.copy, 0)} copy drafts and ${ok.reduce((n, x) => n + x.images, 0)} images.`;
+      if (failed.length) msg += ` Failed: ${failed.map(f => `${f.product} (${f.error})`).join('; ')}.`;
+      if (r.remaining) msg += ` ${r.remaining} more to go; press the button again.`;
+    }
+  } catch (err) {
+    back(path, (err as Error).message, 'err');
+  }
+  revalidatePath(path);
+  back(path, msg);
 }
