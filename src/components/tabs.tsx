@@ -9,6 +9,7 @@ const TABS = [
   ['/assets', 'Assets'],
   ['/copy', 'Copy'],
   ['/review', 'Review'],
+  ['/launch', 'Launch'],
   ['/settings', 'Settings']
 ] as const;
 

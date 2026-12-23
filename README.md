@@ -2,7 +2,9 @@
 
 One place to prepare Meta ads for **AkshayaVeda**, **Dr Nourish** and **Pepzyde Plus**.
 
-This is **Phase 1** of the plan: brands, a product catalog read live from each Shopify store, an asset and copy library, and a review queue. **Nothing in this phase sends anything to Meta, and the Shopify connection is read-only** (the code refuses to send Shopify mutations).
+Phase 1 of the plan: brands, a product catalog read live from each Shopify store, an asset and copy library, and a review queue. The Shopify connection is read-only (the code refuses to send Shopify mutations).
+
+Phase 2 so far: a **launch planner** and a **demo Meta account**, ideas taken from meta-ads-hub. Launches run against the demo account unless live Meta is switched on (see below), and **everything a launch builds is paused**.
 
 ## What it does
 
@@ -16,7 +18,22 @@ This is **Phase 1** of the plan: brands, a product catalog read live from each S
 | Interest groups | The 36 groups from meta-unified-studio are shared by all brands as a starting point; each brand can add its own. |
 | Team | Logins with a role per brand: viewer, editor, reviewer, admin. |
 
-"Live" can only be set by the Phase 2 launch engine, never from the screens.
+| Launch | Pick products, language, interest group, states or pincodes, budget and number of ads per ad set. The planner picks **approved** images for that product and language (never the same file twice in one ad set) and **approved** copy, and shows every ad before anything is made. **Validate** asks Meta (or the demo account) to check the campaign and ad sets without creating anything. **Build** creates the campaign, ad sets and ads, all paused; it saves each id as it goes, so pressing Build again carries on and never makes a second copy. Reviewers and admins can build; live builds need an admin and a passed Validate. Images only for now; video ads come later. |
+
+"Live" can only be set by the launch engine, never from the screens.
+
+## Demo account and live Meta
+
+By default every launch runs against a **demo Meta account** kept in the tool's own database: it checks what Meta would reject (no page, budget under about ₹89, no location, bad ages) and stores what it "creates", shown on the launch page. Names containing `FAIL` are rejected on purpose so you can see a failure and a retry.
+
+To build in real Meta (always paused):
+
+1. In Meta Business Settings, create a **system user**, give it the ad account, the Facebook Page and the pixel, and generate a token with `ads_management` and `ads_read`.
+2. Put the token on the server, for example `META_TOKEN_MAIN=...` (or in Secret Manager). Never type it into the app.
+3. In the brand's **Settings**, set the Facebook Page ID, Instagram account ID and pixel ID, and link the ad account with the token **name** `META_TOKEN_MAIN`.
+4. Set `META_LIVE_ENABLED=1` on the server. New launches can then choose **Live Meta (paused)**.
+
+Try the first live launch with one ad set and one ad, then check it in Ads Manager before switching it on there.
 
 ## Stack
 

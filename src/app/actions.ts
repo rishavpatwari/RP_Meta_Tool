@@ -15,6 +15,8 @@ import {
   interestGroups,
   products,
   users,
+  launches,
+  type LaunchRowInput,
   BRAND_ROLES,
   ITEM_STATUSES,
   LICENCE_TYPES
@@ -25,6 +27,9 @@ import { audit } from '@/lib/audit';
 import { syncBrandCatalog } from '@/lib/services/catalog';
 import { createAsset, importDriveFolder, importShopifyImages } from '@/lib/services/assets';
 import { changeStatus } from '@/lib/services/review';
+import { liveAllowed } from '@/lib/meta';
+import { newRow } from '@/lib/launch/plan';
+import { buildLaunch, validateLaunch } from '@/lib/launch/run';
 
 /** Splits a textarea into a clean list: one item per line (commas also split for short lists). */
 function lines(v: FormDataEntryValue | null, allowCommas = false): string[] {
@@ -390,4 +395,128 @@ export async function createUserAction(formData: FormData) {
   }
   revalidatePath('/team');
   back('/team', 'Login created. Give them access to brands in each brand\u2019s Settings.');
+}
+
+// ---------------- launches (Phase 2) ----------------
+
+function rowsFromForm(formData: FormData): LaunchRowInput[] {
+  const keys = formData.getAll('rowKey').map(String).filter(k => /^[a-z0-9]{4,16}$/i.test(k));
+  return keys.map(k => {
+    const f = (name: string) => str(formData.get(`row_${k}_${name}`));
+    const num = (name: string, d: number) => {
+      const n = Number(f(name));
+      return Number.isFinite(n) && f(name) !== '' ? n : d;
+    };
+    const gender = f('gender');
+    return {
+      key: k,
+      productId: /^[0-9a-f-]{36}$/i.test(f('productId')) ? f('productId') : '',
+      language: f('language') || 'English',
+      interestGroupId: /^[0-9a-f-]{36}$/i.test(f('interestGroupId')) ? f('interestGroupId') : null,
+      states: formData.getAll(`row_${k}_states`).map(String).filter(Boolean),
+      pincodes: Array.from(new Set(f('pincodes').split(/[\s,;]+/).map(s => s.trim()).filter(Boolean))).slice(0, 2000),
+      dailyBudget: num('dailyBudget', 300),
+      adsCount: Math.round(num('adsCount', 4)),
+      ageMin: Math.round(num('ageMin', 25)),
+      ageMax: Math.round(num('ageMax', 60)),
+      gender: gender === 'male' || gender === 'female' ? gender : 'all'
+    };
+  });
+}
+
+export async function createLaunchAction(formData: FormData) {
+  const { user, brand, role } = await requireBrand(str(formData.get('brand')));
+  const path = `/b/${brand.slug}/launch`;
+  if (!canEdit(role)) back(path, 'Your role can only view', 'err');
+  const accountId = str(formData.get('adAccountId'));
+  let account: typeof adAccounts.$inferSelect | null = null;
+  if (/^[0-9a-f-]{36}$/i.test(accountId)) {
+    const [a] = await db
+      .select({ a: adAccounts })
+      .from(brandAdAccounts)
+      .innerJoin(adAccounts, eq(adAccounts.id, brandAdAccounts.adAccountId))
+      .where(and(eq(brandAdAccounts.brandId, brand.id), eq(adAccounts.id, accountId)))
+      .limit(1);
+    account = a?.a ?? null;
+  }
+  const wantLive = str(formData.get('mode')) === 'live';
+  if (wantLive && !liveAllowed(account)) back(path, 'Live Meta is not switched on for that account yet, so use the demo account', 'err');
+  const today = new Date().toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short' });
+  const [l] = await db
+    .insert(launches)
+    .values({
+      brandId: brand.id,
+      adAccountId: account?.id ?? null,
+      mode: wantLive ? 'live' : 'demo',
+      input: {
+        campaignName: str(formData.get('campaignName')) || `${brand.code} | ${today} | Launch`,
+        objective: 'OUTCOME_SALES',
+        urlTags: 'utm_source=facebook&utm_medium=paid&utm_campaign={{campaign.id}}&utm_term={{adset.id}}&utm_content={{ad.id}}',
+        rows: [newRow(crypto.randomUUID().replace(/-/g, '').slice(0, 8))]
+      },
+      createdBy: user.id
+    })
+    .returning({ id: launches.id });
+  await audit({ userId: user.id, brandId: brand.id, action: 'launch_create', entityType: 'launch', entityId: l.id, detail: { mode: wantLive ? 'live' : 'demo' } });
+  redirect(`${path}/${l.id}`);
+}
+
+export async function launchAction(formData: FormData) {
+  const { user, brand, role } = await requireBrand(str(formData.get('brand')));
+  const id = str(formData.get('id'));
+  const path = `/b/${brand.slug}/launch/${id}`;
+  if (!canEdit(role)) back(path, 'Your role can only view', 'err');
+  const [launch] = await db.select().from(launches).where(and(eq(launches.id, id), eq(launches.brandId, brand.id))).limit(1);
+  if (!launch) back(`/b/${brand.slug}/launch`, 'Launch not found', 'err');
+  if (launch.status === 'building') back(path, 'This launch is building; wait for it to finish', 'err');
+  const op = str(formData.get('op'));
+
+  // Every button first saves the form, so nothing typed is lost.
+  let rows = rowsFromForm(formData);
+  if (op === 'add') {
+    const last = rows.at(-1);
+    rows = [...rows, { ...(last ?? newRow('x')), key: crypto.randomUUID().replace(/-/g, '').slice(0, 8) }];
+  }
+  if (op.startsWith('remove:')) {
+    const k = op.slice(7);
+    if (launch.map.adsets?.[k]) back(path, 'That ad set is already built, so it stays in the launch', 'err');
+    rows = rows.filter(r => r.key !== k);
+  }
+  const input = {
+    ...launch.input,
+    campaignName: launch.map.campaignId ? launch.input.campaignName : str(formData.get('campaignName')).slice(0, 200),
+    urlTags: str(formData.get('urlTags')).slice(0, 500),
+    rows
+  };
+  const changed = JSON.stringify(input) !== JSON.stringify(launch.input);
+  await db
+    .update(launches)
+    .set({ input, status: changed ? 'draft' : launch.status, validatedAt: changed ? null : launch.validatedAt, updatedAt: new Date() })
+    .where(eq(launches.id, id));
+
+  if (op === 'validate') {
+    const fresh = { ...launch, input, map: launch.map };
+    const r = await validateLaunch(brand, fresh);
+    await audit({ userId: user.id, brandId: brand.id, action: 'launch_validate', entityType: 'launch', entityId: id, detail: r });
+    revalidatePath(path);
+    back(path, r.ok ? 'Validate passed. Nothing was created.' : 'Validate found problems; see the log', r.ok ? 'ok' : 'err');
+  }
+  if (op === 'build') {
+    if (role !== 'admin' && role !== 'reviewer') back(path, 'Only a reviewer or admin can build', 'err');
+    if (launch.mode === 'live' && role !== 'admin') back(path, 'Only an admin can build in live Meta', 'err');
+    if (launch.mode === 'live' && changed) back(path, 'You changed the launch; press Validate again before building in live Meta', 'err');
+    if (launch.mode === 'live' && !launch.validatedAt && launch.status !== 'partial') back(path, 'Press Validate first; live builds need a passed check', 'err');
+    let msg: string;
+    try {
+      const r = await buildLaunch(brand, id);
+      await audit({ userId: user.id, brandId: brand.id, action: 'launch_build', entityType: 'launch', entityId: id, detail: r });
+      msg = `${r.doneAds} of ${r.total} ads exist, all paused${r.failures ? `. ${r.failures} problem(s); press Build again to retry` : ''}`;
+    } catch (e) {
+      back(path, (e as Error).message, 'err');
+    }
+    revalidatePath(path);
+    back(path, msg);
+  }
+  revalidatePath(path);
+  back(path, op === 'add' ? 'Ad set added' : op.startsWith('remove:') ? 'Ad set removed' : 'Saved');
 }

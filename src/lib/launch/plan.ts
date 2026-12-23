@@ -1,0 +1,205 @@
+import type { LaunchInput, LaunchMap, LaunchRowInput } from '@/db/schema';
+import { IN_REGION_KEYS, type GeoSpec } from '../meta/types';
+
+/**
+ * Pure launch planner: given the launch form and the brand's APPROVED assets and copy, decide every
+ * ad set and ad, with errors (block the build) and warnings (shown, never blocking).
+ * No database, no Meta: unit-tested in tests/plan.test.ts.
+ */
+
+export type PlanProduct = {
+  id: string;
+  title: string;
+  handle: string;
+  adCode: string | null;
+  onlineUrl: string | null;
+  advertise: boolean;
+  removed: boolean;
+};
+export type PlanAsset = {
+  id: string;
+  productId: string | null;
+  language: string | null;
+  kind: 'image' | 'video';
+  aspect: string;
+  sha256: string;
+  title: string;
+  storageKey: string;
+};
+export type PlanCopy = {
+  id: string;
+  productId: string | null;
+  language: string;
+  primaryText: string;
+  headline: string;
+  description: string;
+  cta: string;
+};
+export type PlanInterestGroup = { id: string; name: string; keywords: string[] };
+
+export type PlanContext = {
+  brandCode: string;
+  products: Map<string, PlanProduct>;
+  assets: PlanAsset[];
+  copies: PlanCopy[];
+  interestGroups: Map<string, PlanInterestGroup>;
+  map?: LaunchMap;
+};
+
+export type PlannedAd = {
+  key: string;
+  n: number;
+  name: string;
+  asset: PlanAsset;
+  copy: PlanCopy;
+  built: boolean;
+};
+
+export type PlannedRow = {
+  key: string;
+  name: string;
+  input: LaunchRowInput;
+  productTitle: string;
+  link: string | null;
+  geo: GeoSpec;
+  geoLabel: string;
+  interestGroup: PlanInterestGroup | null;
+  errors: string[];
+  warnings: string[];
+  requested: number;
+  available: number;
+  shortfall: number;
+  ads: PlannedAd[];
+  built: boolean;
+};
+
+export type LaunchPlan = {
+  campaignName: string;
+  campaignErrors: string[];
+  rows: PlannedRow[];
+  counts: { adsets: number; ads: number; alreadyBuilt: number };
+  buildable: boolean;
+};
+
+const ASPECT_ORDER: Record<string, number> = { '4:5': 0, '1:1': 1, other: 2, '9:16': 3 };
+const PIN = /^[1-9]\d{5}$/;
+
+export function adsetName(code: string, product: PlanProduct, language: string, geoLabel: string, ig: string | null) {
+  const p = (product.adCode || product.handle.replace(/-/g, ' ').slice(0, 24)).toUpperCase();
+  return [code, p, language, geoLabel, ig || 'Broad'].join(' | ');
+}
+
+export function geoFor(row: LaunchRowInput): { geo: GeoSpec; label: string; errors: string[] } {
+  const errors: string[] = [];
+  const regions: string[] = [];
+  for (const s of row.states) {
+    const key = IN_REGION_KEYS[s];
+    if (key) regions.push(key);
+    else errors.push(`Unknown state "${s}"`);
+  }
+  const bad = row.pincodes.filter(p => !PIN.test(p));
+  if (bad.length) errors.push(`Not valid pincodes: ${bad.slice(0, 5).join(', ')}${bad.length > 5 ? '\u2026' : ''}`);
+  const pins = row.pincodes.filter(p => PIN.test(p));
+  const label = pins.length ? `${pins.length} pincodes` : row.states.length ? row.states.join('+') : 'India';
+  return { geo: { countries: regions.length || pins.length ? [] : ['IN'], regions, pincodes: pins }, label, errors };
+}
+
+/** Approved images for this product and language, best first, each distinct file once. */
+export function pickAssets(row: LaunchRowInput, assets: PlanAsset[]) {
+  const seen = new Set<string>();
+  const notes: string[] = [];
+  const eligible = assets
+    .filter(a => a.productId === row.productId && (a.language === row.language || a.language === null))
+    .sort((a, b) => {
+      const lang = Number(b.language === row.language) - Number(a.language === row.language);
+      if (lang) return lang;
+      return (ASPECT_ORDER[a.aspect] ?? 2) - (ASPECT_ORDER[b.aspect] ?? 2);
+    });
+  const picked: PlanAsset[] = [];
+  let videos = 0;
+  for (const a of eligible) {
+    if (a.kind !== 'image') {
+      videos++;
+      continue;
+    }
+    if (seen.has(a.sha256)) continue;
+    seen.add(a.sha256);
+    picked.push(a);
+  }
+  if (videos) notes.push(`${videos} approved video(s) skipped: video ads come in a later step`);
+  return { picked, notes };
+}
+
+export function planLaunch(input: LaunchInput, ctx: PlanContext): LaunchPlan {
+  const map = ctx.map ?? { adsets: {}, ads: {}, creatives: {}, images: {} };
+  const campaignErrors: string[] = [];
+  const campaignName = input.campaignName.trim();
+  if (!campaignName) campaignErrors.push('Give the campaign a name');
+  if (!input.rows.length) campaignErrors.push('Add at least one ad set');
+  if (input.rows.length > 50) campaignErrors.push('At most 50 ad sets per launch');
+
+  const usedNames = new Set<string>();
+  const rows: PlannedRow[] = input.rows.map(r => {
+    const errors: string[] = [];
+    const warnings: string[] = [];
+    const product = ctx.products.get(r.productId);
+    const { geo, label, errors: geoErrors } = geoFor(r);
+    errors.push(...geoErrors);
+    const ig = r.interestGroupId ? ctx.interestGroups.get(r.interestGroupId) ?? null : null;
+    if (r.interestGroupId && !ig) errors.push('The interest group was removed');
+    if (!product) {
+      return {
+        key: r.key, name: '(no product)', input: r, productTitle: '', link: null, geo, geoLabel: label, interestGroup: ig,
+        errors: ['Pick a product'], warnings, requested: r.adsCount, available: 0, shortfall: r.adsCount, ads: [], built: !!map.adsets[r.key]
+      };
+    }
+    if (product.removed) errors.push('This product is no longer in Shopify');
+    if (!product.advertise) warnings.push('This product is not marked "Advertise" on the Products tab');
+    const link = product.onlineUrl && /^https:\/\//.test(product.onlineUrl) ? product.onlineUrl : null;
+    if (!link) errors.push('The product has no https store link (is it published on the online store?)');
+    if (!(r.dailyBudget >= 89)) errors.push('Daily budget must be at least \u20b989');
+    if (r.ageMin < 18 || r.ageMax > 65 || r.ageMin > r.ageMax) errors.push('Age must be between 18 and 65');
+    if (!(r.adsCount >= 1 && r.adsCount <= 10)) errors.push('Ads per ad set must be 1 to 10');
+
+    let name = adsetName(ctx.brandCode, product, r.language, label, ig?.name ?? null);
+    if (usedNames.has(name)) name = `${name} | ${r.key.slice(0, 4)}`;
+    usedNames.add(name);
+
+    const { picked, notes } = pickAssets(r, ctx.assets);
+    warnings.push(...notes);
+    if (picked.some(a => a.aspect === '9:16')) warnings.push('Some images are 9:16; they suit stories more than the feed');
+    const copies = ctx.copies.filter(c => c.language === r.language && (c.productId === r.productId || c.productId === null));
+    copies.sort((a, b) => Number(b.productId === r.productId) - Number(a.productId === r.productId));
+    if (!copies.length) errors.push(`No approved ${r.language} copy for this product yet`);
+    if (!picked.length) errors.push(`No approved images for this product in ${r.language} (or without a language) yet`);
+
+    const take = picked.slice(0, Math.max(0, Math.min(10, r.adsCount)));
+    const shortfall = Math.max(0, r.adsCount - take.length);
+    if (shortfall && picked.length) warnings.push(`Only ${take.length} different approved image(s); ${shortfall} fewer ad(s) than asked. Images are never repeated in one ad set.`);
+    const ads: PlannedAd[] = copies.length
+      ? take.map((asset, i) => {
+          const key = `${r.key}#${asset.sha256.slice(0, 16)}`;
+          return { key, n: i + 1, name: `${name} | #${i + 1}`, asset, copy: copies[i % copies.length], built: !!map.ads[key] };
+        })
+      : [];
+
+    return {
+      key: r.key, name, input: r, productTitle: product.title, link, geo, geoLabel: label, interestGroup: ig,
+      errors, warnings, requested: r.adsCount, available: picked.length, shortfall, ads, built: !!map.adsets[r.key]
+    };
+  });
+
+  const ads = rows.reduce((n, r) => n + r.ads.length, 0);
+  const alreadyBuilt = rows.reduce((n, r) => n + r.ads.filter(a => a.built).length, 0);
+  return {
+    campaignName,
+    campaignErrors,
+    rows,
+    counts: { adsets: rows.length, ads, alreadyBuilt },
+    buildable: campaignErrors.length === 0 && rows.length > 0 && rows.every(r => r.errors.length === 0)
+  };
+}
+
+export function newRow(key: string, productId = '', language = 'English'): LaunchRowInput {
+  return { key, productId, language, interestGroupId: null, states: [], pincodes: [], dailyBudget: 300, adsCount: 4, ageMin: 25, ageMax: 60, gender: 'all' };
+}

@@ -1,0 +1,105 @@
+/**
+ * One interface, two implementations:
+ *  - DemoProvider: a pretend Meta account kept in our own database. Nothing leaves the server.
+ *  - LiveProvider: the real Meta Marketing API.
+ * Every object either one creates is PAUSED. Switching ads on is never done by the launch.
+ */
+
+export type AccountCtx = {
+  /** Meta ad account number, without act_ */
+  accountId: string;
+  token: string | null;
+  pageId: string | null;
+  instagramId: string | null;
+  pixelId: string | null;
+};
+
+export type GeoSpec = {
+  /** Country codes, e.g. ["IN"] (used when no states or pincodes are given) */
+  countries: string[];
+  /** Meta region keys for Indian states */
+  regions: string[];
+  /** Pincodes, sent as IN:<pin> */
+  pincodes: string[];
+};
+
+export type CampaignSpec = { name: string; objective: 'OUTCOME_SALES' };
+
+export type AdSetSpec = {
+  name: string;
+  campaignId: string;
+  /** Rupees per day */
+  dailyBudget: number;
+  geo: GeoSpec;
+  ageMin: number;
+  ageMax: number;
+  gender: 'all' | 'male' | 'female';
+  /** Interest ids from resolveInterests */
+  interests: Array<{ id: string; name: string }>;
+};
+
+export type AdSpec = {
+  name: string;
+  adsetId: string;
+  imageHash: string;
+  link: string;
+  urlTags: string;
+  primaryText: string;
+  headline: string;
+  description: string;
+  cta: string;
+};
+
+export type ResolvedInterest = { keyword: string; id: string | null; name: string | null };
+
+export interface AdsProvider {
+  readonly mode: 'demo' | 'live';
+  /** Cheap check that the token can reach the account and page. */
+  checkAccess(acct: AccountCtx): Promise<{ ok: boolean; problems: string[] }>;
+  resolveInterests(acct: AccountCtx, keywords: string[]): Promise<ResolvedInterest[]>;
+  uploadImage(acct: AccountCtx, data: Buffer, fileName: string): Promise<string>;
+  createCampaign(acct: AccountCtx, spec: CampaignSpec, opts?: { validateOnly?: boolean }): Promise<string>;
+  createAdSet(acct: AccountCtx, spec: AdSetSpec, opts?: { validateOnly?: boolean }): Promise<string>;
+  /** Makes the creative and the ad (both paused). Returns both ids. */
+  createAd(acct: AccountCtx, spec: AdSpec): Promise<{ creativeId: string; adId: string }>;
+}
+
+export class MetaError extends Error {
+  code?: number;
+  subcode?: number;
+  retryable: boolean;
+  constructor(message: string, opts: { code?: number; subcode?: number; retryable?: boolean } = {}) {
+    super(message);
+    this.code = opts.code;
+    this.subcode = opts.subcode;
+    this.retryable = !!opts.retryable;
+  }
+}
+
+/** Meta's region keys for Indian states (from Meta's location search; also used by meta-unified-studio). */
+export const IN_REGION_KEYS: Record<string, string> = {
+  'Andhra Pradesh': '1724',
+  Telangana: '4100',
+  'Uttar Pradesh': '1754',
+  Maharashtra: '1735',
+  'Tamil Nadu': '1744',
+  Karnataka: '1738',
+  Kerala: '1733',
+  Gujarat: '1729',
+  Rajasthan: '1743',
+  'Madhya Pradesh': '1753',
+  Bihar: '1752',
+  Odisha: '1740',
+  Punjab: '1742',
+  Haryana: '1730',
+  Assam: '1725',
+  'West Bengal': '1746',
+  Delhi: '1728',
+  'Jammu and Kashmir': '1732',
+  Chandigarh: '1726',
+  Jharkhand: '1756',
+  Chhattisgarh: '1755',
+  Uttarakhand: '1757',
+  Goa: '1751',
+  'Himachal Pradesh': '1731'
+};

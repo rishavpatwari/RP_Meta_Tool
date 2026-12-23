@@ -263,3 +263,75 @@ export const syncRuns = pgTable('sync_runs', {
   counts: jsonb('counts').$type<Record<string, number>>().notNull().default({}),
   error: text('error')
 });
+
+// ---------------- Phase 2: launches ----------------
+
+export const LAUNCH_STATUSES = ['draft', 'ready', 'building', 'built', 'partial', 'failed'] as const;
+export type LaunchStatus = (typeof LAUNCH_STATUSES)[number];
+
+export type LaunchRowInput = {
+  key: string;
+  productId: string;
+  language: string;
+  interestGroupId: string | null;
+  states: string[];
+  pincodes: string[];
+  dailyBudget: number;
+  adsCount: number;
+  ageMin: number;
+  ageMax: number;
+  gender: 'all' | 'male' | 'female';
+};
+
+export type LaunchInput = {
+  campaignName: string;
+  objective: 'OUTCOME_SALES';
+  urlTags: string;
+  rows: LaunchRowInput[];
+};
+
+/** What the build has made so far: row/ad keys to Meta ids. Saved after every object so a rerun never repeats. */
+export type LaunchMap = {
+  campaignId?: string;
+  adsets: Record<string, string>;
+  ads: Record<string, string>;
+  creatives: Record<string, string>;
+  images: Record<string, string>;
+};
+
+export const launches = pgTable(
+  'launches',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    brandId: uuid('brand_id').notNull().references(() => brands.id, { onDelete: 'cascade' }),
+    adAccountId: uuid('ad_account_id').references(() => adAccounts.id, { onDelete: 'set null' }),
+    /** demo = the pretend Meta account; live = the real Marketing API */
+    mode: text('mode').$type<'demo' | 'live'>().notNull().default('demo'),
+    status: text('status').$type<LaunchStatus>().notNull().default('draft'),
+    input: jsonb('input').$type<LaunchInput>().notNull(),
+    map: jsonb('map').$type<LaunchMap>().notNull().default({ adsets: {}, ads: {}, creatives: {}, images: {} }),
+    log: jsonb('log').$type<Array<{ at: string; level: 'info' | 'warn' | 'error'; text: string }>>().notNull().default([]),
+    validatedAt: timestamp('validated_at', { withTimezone: true }),
+    builtAt: timestamp('built_at', { withTimezone: true }),
+    createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt()
+  },
+  t => [index('launches_brand_idx').on(t.brandId)]
+);
+
+/** Objects "created" in demo mode: what Meta would hold, so the whole flow can be tried with no ad account. */
+export const demoObjects = pgTable(
+  'demo_objects',
+  {
+    id: text('id').primaryKey(),
+    accountKey: text('account_key').notNull(),
+    kind: text('kind').$type<'campaign' | 'adset' | 'creative' | 'ad' | 'image'>().notNull(),
+    parentId: text('parent_id'),
+    name: text('name').notNull(),
+    status: text('status').notNull().default('PAUSED'),
+    payload: jsonb('payload').$type<Record<string, unknown>>().notNull().default({}),
+    createdAt: createdAt()
+  },
+  t => [index('demo_objects_account_idx').on(t.accountKey, t.kind)]
+);

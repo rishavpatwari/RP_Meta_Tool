@@ -1,0 +1,199 @@
+import Link from 'next/link';
+import { notFound } from 'next/navigation';
+import { and, asc, desc, eq, inArray, isNull } from 'drizzle-orm';
+import { db } from '@/db';
+import { adAccounts, demoObjects, launches, products } from '@/db/schema';
+import { canEdit, requireBrand } from '@/lib/auth';
+import { IN_REGION_KEYS } from '@/lib/meta';
+import { loadPlanContext } from '@/lib/launch/run';
+import { planLaunch } from '@/lib/launch/plan';
+import { launchAction } from '@/app/actions';
+import { Flash, type SearchParams } from '@/components/ui';
+
+const STATES = Object.keys(IN_REGION_KEYS).sort();
+
+export default async function LaunchPage({ params, searchParams }: { params: Promise<{ brand: string; id: string }>; searchParams: SearchParams }) {
+  const { brand: slug, id } = await params;
+  const { brand, role } = await requireBrand(slug);
+  if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
+  const [launch] = await db.select().from(launches).where(and(eq(launches.id, id), eq(launches.brandId, brand.id))).limit(1);
+  if (!launch) notFound();
+  const ctx = await loadPlanContext(brand, launch.map);
+  const plan = planLaunch(launch.input, ctx);
+  const productList = await db
+    .select({ id: products.id, title: products.title, advertise: products.advertise })
+    .from(products)
+    .where(and(eq(products.brandId, brand.id), isNull(products.removedAt)))
+    .orderBy(desc(products.advertise), asc(products.title));
+  const groups = Array.from(ctx.interestGroups.values()).sort((a, b) => a.name.localeCompare(b.name));
+  const [account] = launch.adAccountId ? await db.select().from(adAccounts).where(eq(adAccounts.id, launch.adAccountId)).limit(1) : [];
+  const languages = brand.languages.length ? brand.languages : ['English', 'Hindi'];
+  const editable = canEdit(role) && launch.status !== 'building';
+  const canBuild = (role === 'admin' || role === 'reviewer') && (launch.mode === 'demo' || role === 'admin');
+  const built = !!launch.map.campaignId;
+  const builtIds = [launch.map.campaignId, ...Object.values(launch.map.adsets ?? {}), ...Object.values(launch.map.ads ?? {})].filter(Boolean) as string[];
+  const demo = launch.mode === 'demo' && builtIds.length ? await db.select().from(demoObjects).where(inArray(demoObjects.id, builtIds)) : [];
+
+  return (
+    <>
+      <p className="small"><Link href={`/b/${brand.slug}/launch`}>Launch</Link> /</p>
+      <h1>{launch.input.campaignName || 'New launch'}</h1>
+      <p className="small muted">
+        {launch.mode === 'live' ? `Live Meta · ${account?.name ?? 'no account'}` : 'Demo account: nothing is sent to Meta'} · {plan.counts.adsets} ad sets · {plan.counts.ads} ads
+        {plan.counts.alreadyBuilt ? ` · ${plan.counts.alreadyBuilt} already built` : ''} · everything is created paused
+      </p>
+      <Flash searchParams={searchParams} />
+      {plan.campaignErrors.map(e => <div key={e} className="flash err">{e}</div>)}
+
+      <form action={launchAction}>
+        <input type="hidden" name="brand" value={brand.slug} />
+        <input type="hidden" name="id" value={launch.id} />
+        <fieldset disabled={!editable} style={{ border: 0, padding: 0, margin: 0 }}>
+          <div className="panel">
+            <div className="row">
+              <div style={{ flex: 2 }}>
+                <label>Campaign name {built && '(already created)'}</label>
+                <input type="text" name="campaignName" defaultValue={launch.input.campaignName} readOnly={built} />
+              </div>
+              <div style={{ flex: 3 }}>
+                <label>URL parameters on every ad</label>
+                <input type="text" name="urlTags" defaultValue={launch.input.urlTags} />
+              </div>
+            </div>
+          </div>
+
+          {plan.rows.map((r, i) => {
+            const k = r.key;
+            const row = r.input;
+            return (
+              <div key={k} className="panel">
+                <input type="hidden" name="rowKey" value={k} />
+                <div className="row" style={{ justifyContent: 'space-between' }}>
+                  <h3>Ad set {i + 1}{r.built ? ' · built' : ''}</h3>
+                  {!r.built && <button name="op" value={`remove:${k}`} className="danger">Remove</button>}
+                </div>
+                <div className="row">
+                  <div style={{ flex: 3, minWidth: 220 }}>
+                    <label>Product</label>
+                    <select name={`row_${k}_productId`} defaultValue={row.productId}>
+                      <option value="">Pick a product</option>
+                      {productList.map(p => <option key={p.id} value={p.id}>{p.title}{p.advertise ? '' : ' (not marked to advertise)'}</option>)}
+                    </select>
+                  </div>
+                  <div style={{ flex: 1, minWidth: 120 }}>
+                    <label>Language</label>
+                    <select name={`row_${k}_language`} defaultValue={row.language}>
+                      {Array.from(new Set([...languages, row.language])).map(l => <option key={l} value={l}>{l}</option>)}
+                    </select>
+                  </div>
+                  <div style={{ flex: 2, minWidth: 180 }}>
+                    <label>Interest group</label>
+                    <select name={`row_${k}_interestGroupId`} defaultValue={row.interestGroupId ?? ''}>
+                      <option value="">Broad (no interests)</option>
+                      {groups.filter(g => g.keywords.length).map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
+                    </select>
+                  </div>
+                </div>
+                <div className="row">
+                  <div style={{ flex: 1 }}><label>Daily budget (₹)</label><input type="number" name={`row_${k}_dailyBudget`} defaultValue={row.dailyBudget} min={89} /></div>
+                  <div style={{ flex: 1 }}><label>Ads</label><input type="number" name={`row_${k}_adsCount`} defaultValue={row.adsCount} min={1} max={10} /></div>
+                  <div style={{ flex: 1 }}><label>Age from</label><input type="number" name={`row_${k}_ageMin`} defaultValue={row.ageMin} min={18} max={65} /></div>
+                  <div style={{ flex: 1 }}><label>Age to</label><input type="number" name={`row_${k}_ageMax`} defaultValue={row.ageMax} min={18} max={65} /></div>
+                  <div style={{ flex: 1 }}>
+                    <label>Gender</label>
+                    <select name={`row_${k}_gender`} defaultValue={row.gender}>
+                      <option value="all">All</option><option value="female">Women</option><option value="male">Men</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="row" style={{ alignItems: 'flex-start' }}>
+                  <div style={{ flex: 1, minWidth: 200 }}>
+                    <label>States (none = all India)</label>
+                    <select name={`row_${k}_states`} multiple defaultValue={row.states} style={{ height: 110 }}>
+                      {STATES.map(s => <option key={s} value={s}>{s}</option>)}
+                    </select>
+                  </div>
+                  <div style={{ flex: 2, minWidth: 220 }}>
+                    <label>Or pincodes (comma or new line; replaces states)</label>
+                    <textarea name={`row_${k}_pincodes`} defaultValue={row.pincodes.join(', ')} style={{ minHeight: 110 }} />
+                  </div>
+                </div>
+
+                <div style={{ marginTop: 10 }}>
+                  <div className="small"><b>{r.name}</b></div>
+                  {r.errors.map(e => <div key={e} className="flash err" style={{ margin: '6px 0', padding: '6px 10px' }}>{e}</div>)}
+                  {r.warnings.map(w => <div key={w} className="warn">{w}</div>)}
+                  {r.interestGroup && <div className="small muted">Interests: {r.interestGroup.keywords.join(', ')}</div>}
+                  {r.ads.length > 0 && (
+                    <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', marginTop: 8 }}>
+                      {r.ads.map(ad => (
+                        <div key={ad.key} className="card">
+                          <div className="thumb">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img src={`/api/files/${ad.asset.storageKey}`} alt={ad.asset.title} loading="lazy" />
+                          </div>
+                          <div className="body">
+                            <div><b>#{ad.n}</b> {ad.built ? '· built' : ''} <span className="muted">{ad.asset.aspect}</span></div>
+                            <div className="muted" style={{ maxHeight: 54, overflow: 'hidden' }}>{ad.copy.primaryText}</div>
+                            <div><b>{ad.copy.headline}</b></div>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+
+          {editable && (
+            <div className="row" style={{ position: 'sticky', bottom: 0, background: 'var(--bg)', padding: '10px 0' }}>
+              <button name="op" value="add">Add ad set</button>
+              <button name="op" value="save">Save and preview</button>
+              <button name="op" value="validate">Validate (creates nothing)</button>
+              {canBuild && (
+                <button name="op" value="build" className="primary" disabled={!plan.buildable}>
+                  {built ? 'Build the rest (paused)' : 'Build (paused)'}
+                </button>
+              )}
+              {!plan.buildable && <span className="small muted">Fix the errors above to build.</span>}
+            </div>
+          )}
+        </fieldset>
+      </form>
+
+      {demo.length > 0 && (
+        <div className="panel">
+          <h3>In the demo account</h3>
+          <table>
+            <tbody>
+              {demo
+                .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+                .map(o => (
+                  <tr key={o.id}><td className="small">{o.kind}</td><td className="small">{o.name}</td><td className="small muted">{o.status}</td><td className="small muted">{o.id}</td></tr>
+                ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <div className="panel">
+        <h3>Log</h3>
+        {launch.log.length ? (
+          <table>
+            <tbody>
+              {[...launch.log].reverse().slice(0, 100).map((l, i) => (
+                <tr key={i}>
+                  <td className="small muted" style={{ whiteSpace: 'nowrap' }}>{new Date(l.at).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata' })}</td>
+                  <td className="small" style={{ color: l.level === 'error' ? 'var(--err)' : l.level === 'warn' ? 'var(--warn)' : undefined }}>{l.text}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : (
+          <p className="small muted">Nothing yet. Validate asks Meta to check the launch without creating anything.</p>
+        )}
+      </div>
+    </>
+  );
+}
