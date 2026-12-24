@@ -89,7 +89,7 @@ printf "%s" "$CRON_SECRET" | gcloud secrets create CRON_SECRET --data-file=-
 
 # Your first admin login for the app (choose your own password, 10+ characters)
 printf "%s" "YOUR-EMAIL@EXAMPLE.COM" | gcloud secrets create SEED_ADMIN_EMAIL --data-file=-
-read -s -p "Admin password: " ADMIN_PW; echo; printf "%s" "$ADMIN_PW" | gcloud secrets create SEED_ADMIN_PASSWORD --data-file=-
+printf "Admin password: "; read -s ADMIN_PW; echo; printf "%s" "$ADMIN_PW" | gcloud secrets create SEED_ADMIN_PASSWORD --data-file=-
 ```
 
 `read -s` hides the password while you type it, so it isn't shown on screen or kept in the shell history.
@@ -115,8 +115,8 @@ Shopify now makes new store apps in its **Dev Dashboard**, not in the store admi
 4. Copy the app's **Client ID** and **Client secret** straight into Secret Manager, without pasting them anywhere else:
 
 ```bash
-read -s -p "Shopify Client ID: " X; echo; printf "%s" "$X" | gcloud secrets create SHOPIFY_TOKEN_AKSHAYAVEDA_CLIENT_ID --data-file=-
-read -s -p "Shopify Client secret: " X; echo; printf "%s" "$X" | gcloud secrets create SHOPIFY_TOKEN_AKSHAYAVEDA_CLIENT_SECRET --data-file=-
+printf "Shopify Client ID: "; read -s X; echo; printf "%s" "$X" | gcloud secrets create SHOPIFY_TOKEN_AKSHAYAVEDA_CLIENT_ID --data-file=-
+printf "Shopify Client secret: "; read -s X; echo; printf "%s" "$X" | gcloud secrets create SHOPIFY_TOKEN_AKSHAYAVEDA_CLIENT_SECRET --data-file=-
 unset X
 ```
 
@@ -186,7 +186,7 @@ The full steps, including the shared Dr Nourish and AkshayaVeda account, are in 
 Only when you're ready to build real campaigns:
 
 1. In Meta Business Settings, create a **system user**, give it the AkshayaVeda ad account, Facebook Page and pixel, and generate a token with `ads_management` and `ads_read`.
-2. Store it: `read -s -p "Meta token: " X; echo; printf "%s" "$X" | gcloud secrets create META_TOKEN_MAIN --data-file=-; unset X`
+2. Store it: `printf "Meta token: "; read -s X; echo; printf "%s" "$X" | gcloud secrets create META_TOKEN_MAIN --data-file=-; unset X`
 3. In the app, **Settings**: fill in the Page ID, Instagram ID and pixel ID, and link the ad account with token name `META_TOKEN_MAIN`.
 4. Turn it on:
 

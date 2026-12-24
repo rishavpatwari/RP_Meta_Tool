@@ -28,11 +28,11 @@ Do this in the business portfolio that owns the shared ad account, at business.f
 
 ```bash
 gcloud config set project rp-meta-tool-2026
-read -s -p "Meta token: " X; echo; printf "%s" "$X" | gcloud secrets create META_TOKEN_MAIN --data-file=-; unset X
+printf "Meta token: "; read -s X; echo; printf "%s" "$X" | gcloud secrets create META_TOKEN_MAIN --data-file=-; unset X
 gcloud run services update rp-meta-tool --region=asia-south1 --update-secrets=META_TOKEN_MAIN=META_TOKEN_MAIN:latest
 ```
 
-`read -s` hides the token as you type. To replace it later, use `gcloud secrets versions add META_TOKEN_MAIN --data-file=-` instead of `create`, then run the `update` line again.
+`read -s` hides the token as you type. These lines work in both zsh (the Mac default) and bash. To replace it later, use `gcloud secrets versions add META_TOKEN_MAIN --data-file=-` instead of `create`, then run the `update` line again.
 
 ## 3. Tell the tool which Page and Instagram belong to which brand
 
@@ -74,7 +74,7 @@ The tool sends only the token (no app ID or app secret), so this error means Met
    A good token prints the system user's ID and name (rp-ads-tool).
 2. If step 1 shows the same error, or the first line isn't `EAA`, the saved value isn't the system user token. In Business Settings > Users > System users > rp-ads-tool > Generate new token, make a fresh one (same app, never expires, the six permissions), then save it as a new version:
    ```bash
-   read -s -p "Paste the token, then Enter: " T; echo
+   printf "Paste the token, then Enter: "; read -s T; echo
    printf %s "$T" | gcloud secrets versions add META_TOKEN_MAIN --data-file=-; unset T
    ```
 3. Either way, point the service at the newest version (a new revision reads `latest` when it starts):
