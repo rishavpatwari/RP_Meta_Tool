@@ -1,3 +1,4 @@
+import { canTransition } from '@/lib/status';
 import { and, asc, desc, eq, isNull, type SQL } from 'drizzle-orm';
 import { db } from '@/db';
 import { assets, products, ITEM_STATUSES, ASPECTS } from '@/db/schema';
@@ -30,6 +31,7 @@ export default async function AssetsPage({ params, searchParams }: { params: Pro
     .orderBy(desc(products.advertise), asc(products.title));
   const productName = new Map(productList.map(p => [p.id, p.title]));
   const editable = canEdit(role);
+  const canApprove = canTransition('in_review', 'approved', role);
   const returnTo = `/b/${brand.slug}/assets`;
   const languages = brand.languages.length ? brand.languages : ['English', 'Hindi'];
 
@@ -79,6 +81,24 @@ export default async function AssetsPage({ params, searchParams }: { params: Pro
                   </select>
                 </div>
               </div>
+              <div className="row">
+                <div style={{ flex: 2 }}>
+                  <label>Ad set group (optional)</label>
+                  <input type="text" name="group" placeholder="e.g. Atta 30 set" maxLength={80} />
+                </div>
+                <div style={{ flex: 1 }}>
+                  <label>Split into groups of</label>
+                  <input type="number" name="groupSize" min={1} max={50} placeholder="4" />
+                </div>
+              </div>
+              <p className="small muted" style={{ margin: '4px 0' }}>
+                Files are sorted by name. With a group of 4, the first 4 become &ldquo;Atta 30 set 01&rdquo;, the next 4 &ldquo;… 02&rdquo; and so on. In a launch, &ldquo;One ad set per group&rdquo; then makes one ad set from each group.
+              </p>
+              {canApprove && (
+                <label className="inline small" style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <input type="checkbox" name="approve" value="1" style={{ width: 'auto' }} /> Approve them straight away (you have the right to approve)
+                </label>
+              )}
               <p><button className="primary">Upload</button></p>
             </form>
           </div>

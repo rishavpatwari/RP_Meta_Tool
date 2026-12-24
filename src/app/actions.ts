@@ -28,6 +28,7 @@ import { syncBrandCatalog } from '@/lib/services/catalog';
 import { createAsset, importDriveFolder, importShopifyImages } from '@/lib/services/assets';
 import { changeStatus } from '@/lib/services/review';
 import { liveAllowed } from '@/lib/meta';
+import { canTransition } from '@/lib/status';
 import { normalizeRules } from '@/lib/rules/wastage';
 import { newRow } from '@/lib/launch/plan';
 import { buildLaunch, validateLaunch } from '@/lib/launch/run';
@@ -155,10 +156,17 @@ export async function uploadAssetsAction(formData: FormData) {
   if (!files.length) back(path, 'Choose at least one file', 'err');
   const productId = str(formData.get('productId')) || null;
   const source = (str(formData.get('source')) || 'upload') as 'upload' | 'designer' | 'ugc' | 'ai';
+  const group = str(formData.get('group')).trim().slice(0, 80);
+  const size = Math.max(0, Math.min(50, Math.round(Number(str(formData.get('groupSize'))) || 0)));
+  const approve = str(formData.get('approve')) === '1' && canTransition('in_review', 'approved', role);
+  // Sorted by file name, so "01.jpg … 60.jpg" fall into groups in order
+  const sorted = [...files].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  const groupOf = (i: number) => (size ? `${group || 'Set'} ${String(Math.floor(i / size) + 1).padStart(2, '0')}` : group || null);
   let added = 0;
   let dup = 0;
+  let approved = 0;
   const errors: string[] = [];
-  for (const f of files) {
+  for (const [i, f] of sorted.entries()) {
     try {
       const r = await createAsset({
         brand,
@@ -169,17 +177,26 @@ export async function uploadAssetsAction(formData: FormData) {
         angle: str(formData.get('angle')) || null,
         language: str(formData.get('language')) || null,
         source: ['upload', 'designer', 'ugc', 'ai'].includes(source) ? source : 'upload',
+        route: groupOf(i),
         userId: user.id
       });
-      if (r.duplicate) dup++;
-      else added++;
+      if (r.duplicate) {
+        dup++;
+        // a file already in the library takes the new group, so it can join this ad set
+        if (groupOf(i) && r.asset) await db.update(assets).set({ route: groupOf(i), productId: productId ?? r.asset.productId }).where(eq(assets.id, r.asset.id));
+      } else added++;
+      if (approve && !r.duplicate && r.asset) {
+        for (const to of ['in_review', 'approved'] as const) await changeStatus({ brand, role, userId: user.id, itemType: 'asset', itemId: r.asset.id, to });
+        approved++;
+      }
     } catch (err) {
       errors.push((err as Error).message);
     }
   }
   await audit({ userId: user.id, brandId: brand.id, action: 'asset_upload', entityType: 'asset', detail: { added, dup, errors } });
   revalidatePath(path);
-  const msg = `Added ${added} file(s) as drafts${dup ? `, ${dup} already in the library` : ''}${errors.length ? `. Skipped: ${errors.join('; ')}` : ''}`;
+  const groups = size ? Math.ceil(sorted.length / size) : group ? 1 : 0;
+  const msg = `Added ${added} file(s)${approved ? `, ${approved} approved` : ' as drafts'}${groups ? ` in ${groups} group(s)` : ''}${dup ? `, ${dup} already in the library` : ''}${errors.length ? `. Skipped: ${errors.join('; ')}` : ''}`;
   back(path, msg, errors.length && !added ? 'err' : 'ok');
 }
 
@@ -503,6 +520,30 @@ export async function launchAction(formData: FormData) {
     const last = rows.at(-1);
     rows = [...rows, { ...(last ?? newRow('x')), key: crypto.randomUUID().replace(/-/g, '').slice(0, 8) }];
   }
+  if (op === 'groups') {
+    const productId = str(formData.get('gProduct'));
+    const language = str(formData.get('gLanguage')) || 'English';
+    const total = Number(str(formData.get('gBudget')));
+    if (!/^[0-9a-f-]{36}$/i.test(productId)) back(path, 'Pick the product first', 'err');
+    const imgs = await db
+      .select({ route: assets.route })
+      .from(assets)
+      .where(and(eq(assets.brandId, brand.id), eq(assets.productId, productId), eq(assets.status, 'approved'), eq(assets.kind, 'image')));
+    const counts = new Map<string, number>();
+    for (const a of imgs) if (a.route) counts.set(a.route, (counts.get(a.route) ?? 0) + 1);
+    const names = [...counts.keys()].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    if (!names.length) back(path, 'No approved images with a group for that product yet. Upload them with a group on the Assets page.', 'err');
+    const template = rows.find(r => r.productId === productId) ?? rows.at(-1) ?? newRow('x', productId, language);
+    const have = new Set(rows.filter(r => r.productId === productId).map(r => r.route ?? ''));
+    const per = Number.isFinite(total) && total > 0 ? Math.floor(total / names.length) : template.dailyBudget;
+    // keep ad sets already in the plan; add one for every group not yet in it
+    rows = rows.filter(r => r.productId || r.route);
+    for (const name of names) {
+      if (have.has(name)) continue;
+      rows.push({ ...template, key: crypto.randomUUID().replace(/-/g, '').slice(0, 8), productId, language, route: name, adsCount: counts.get(name) ?? 4, dailyBudget: per });
+    }
+    if (Number.isFinite(total) && total > 0) rows = rows.map(r => (r.productId === productId ? { ...r, dailyBudget: per } : r));
+  }
   if (op.startsWith('remove:')) {
     const k = op.slice(7);
     if (launch.map.adsets?.[k]) back(path, 'That ad set is already built, so it stays in the launch', 'err');
@@ -544,7 +585,7 @@ export async function launchAction(formData: FormData) {
     back(path, msg);
   }
   revalidatePath(path);
-  back(path, op === 'add' ? 'Ad set added' : op.startsWith('remove:') ? 'Ad set removed' : 'Saved');
+  back(path, op === 'add' ? 'Ad set added' : op === 'groups' ? `${rows.length} ad set(s) in the plan, one per group` : op.startsWith('remove:') ? 'Ad set removed' : 'Saved');
 }
 
 export async function saveRulesAction(formData: FormData) {

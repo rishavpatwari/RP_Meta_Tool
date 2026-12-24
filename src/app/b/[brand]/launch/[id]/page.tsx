@@ -157,8 +157,36 @@ export default async function LaunchPage({ params, searchParams }: { params: Pro
           })}
 
           {editable && (
+            <div className="panel">
+              <h3>Fill from image groups</h3>
+              <p className="small muted">
+                Makes one ad set for every group of approved images of this product (set the group when you upload on the Assets page). Each ad set gets as many ads as its group has images, and copies the targeting of the last ad set above. The total budget is split evenly.
+              </p>
+              <div className="row">
+                <div style={{ flex: 3 }}>
+                  <label>Product</label>
+                  <select name="gProduct" defaultValue={plan.rows.at(-1)?.input.productId ?? ''}>
+                    <option value="">Choose…</option>
+                    {productList.map(p => <option key={p.id} value={p.id}>{p.title}</option>)}
+                  </select>
+                </div>
+                <div style={{ flex: 1 }}>
+                  <label>Language</label>
+                  <select name="gLanguage" defaultValue={plan.rows.at(-1)?.input.language ?? languages[0]}>
+                    {languages.map(l => <option key={l} value={l}>{l}</option>)}
+                  </select>
+                </div>
+                <div style={{ flex: 1 }}>
+                  <label>Total daily budget ₹ (optional)</label>
+                  <input type="number" name="gBudget" min={0} step={1} placeholder="e.g. 2500" />
+                </div>
+              </div>
+            </div>
+          )}
+          {editable && (
             <div className="row" style={{ position: 'sticky', bottom: 0, background: 'var(--bg)', padding: '10px 0' }}>
               <button name="op" value="add">Add ad set</button>
+              <button name="op" value="groups" title="One ad set for every image group of the product below">One ad set per group</button>
               <button name="op" value="save">Save and preview</button>
               <button name="op" value="validate">Validate (creates nothing)</button>
               {canBuild && (
