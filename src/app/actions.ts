@@ -557,8 +557,20 @@ export async function launchAction(formData: FormData) {
   if (launch.status === 'building') back(path, 'This launch is building; wait for it to finish', 'err');
   const op = str(formData.get('op'));
 
+  if (op === 'copylive') {
+    // A demo launch can't move to Meta; this makes a new live launch with the same plan, nothing built yet.
+    if (role !== 'admin') back(path, 'Only an admin can start a live launch', 'err');
+    const [acc] = launch.adAccountId ? await db.select().from(adAccounts).where(eq(adAccounts.id, launch.adAccountId)).limit(1) : [];
+    if (!acc || !liveAllowed(acc)) back(path, 'Live Meta is not switched on for this ad account yet', 'err');
+    const [copy] = await db
+      .insert(launches)
+      .values({ brandId: brand.id, adAccountId: acc.id, mode: 'live', input: launch.input, createdBy: user.id })
+      .returning({ id: launches.id });
+    await audit({ userId: user.id, brandId: brand.id, action: 'launch_copy_live', entityType: 'launch', entityId: copy.id, detail: { from: id } });
+    redirect(`/b/${brand.slug}/launch/${copy.id}?ok=${encodeURIComponent('Live copy made. Nothing is in Meta yet: press Validate, then Build (paused).')}`);
+  }
   // Every button first saves the form, so nothing typed is lost.
-  let rows = rowsFromForm(formData);
+  let rows: LaunchRowInput[] = rowsFromForm(formData).map(r => ({ ...r, copyId: launch.input.rows.find(x => x.key === r.key)?.copyId ?? null }));
   if (op === 'add') {
     const last = rows.at(-1);
     rows = [...rows, { ...(last ?? newRow('x')), key: crypto.randomUUID().replace(/-/g, '').slice(0, 8) }];

@@ -46,6 +46,18 @@ export default async function LaunchPage({ params, searchParams }: { params: Pro
       <Flash searchParams={searchParams} />
       {plan.campaignErrors.map(e => <div key={e} className="flash err">{e}</div>)}
       {plan.campaignWarnings.map(w => <div key={w} className="warn">{w}</div>)}
+      <div className="panel small" style={{ display: 'flex', gap: 18, flexWrap: 'wrap', alignItems: 'center' }}>
+        <span><b>Budget:</b> {plan.settings.campaign.budgetMode === 'cbo' ? `Campaign budget (CBO) ₹${plan.settings.campaign.campaignBudget.toLocaleString('en-IN')} a day; the ad sets carry no budget of their own, so the ad set budget boxes below are ignored` : 'Ad set budgets (ABO), as in each ad set below'}</span>
+        <span><b>Bid:</b> {(() => { const c = plan.settings.campaign.budgetMode === 'cbo' ? plan.settings.campaign : plan.settings.adset; return c.bidStrategy === 'COST_CAP' ? `Cost per result goal ₹${c.bidAmount}` : c.bidStrategy === 'LOWEST_COST_WITH_BID_CAP' ? `Bid cap ₹${c.bidAmount}` : c.bidStrategy === 'LOWEST_COST_WITH_MIN_ROAS' ? `ROAS goal ${c.roasGoal}` : 'Highest volume'; })()}</span>
+        <span><b>Advantage+ creative edits on:</b> {Object.entries(plan.settings.ad.enhancements).filter(([, v]) => v).map(([k]) => k.replace(/_/g, ' ')).join(', ') || 'none'}</span>
+        {launch.mode === 'demo' && canBuild && role === 'admin' && (
+          <form action={launchAction} style={{ marginLeft: 'auto' }}>
+            <input type="hidden" name="brand" value={brand.slug} />
+            <input type="hidden" name="id" value={launch.id} />
+            <button name="op" value="copylive" className="primary">Copy to live Meta (paused)</button>
+          </form>
+        )}
+      </div>
 
       <form action={launchAction}>
         <input type="hidden" name="brand" value={brand.slug} />
