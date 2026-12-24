@@ -103,10 +103,12 @@ export function QuickLaunch(props: {
   const adCount = settings.ad.format === 'carousel' ? active.filter(r => r.images.length >= 2).length : active.reduce((n, r) => n + Math.min(10, r.images.length), 0);
 
   const guessGroup = useMemo(() => {
-    const list = [...groups].sort((a, b) => Number(b.own) - Number(a.own) || b.name.length - a.name.length);
+    // Only this brand's own groups, matched on a real name (at least 4 letters), so a shared group
+    // called "5" never lands on a folder called "3 Rotis 5 Eggs". No match means Broad.
+    const list = groups.filter(g => g.own && norm(g.name).length >= 4).sort((a, b) => b.name.length - a.name.length);
     return (theme: string) => {
       const t = norm(theme);
-      return list.find(g => norm(g.name) && (t.includes(norm(g.name)) || norm(g.name).includes(t)))?.id ?? '';
+      return list.find(g => t.includes(norm(g.name)))?.id ?? '';
     };
   }, [groups]);
 

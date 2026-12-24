@@ -172,7 +172,7 @@ export function planLaunch(input: LaunchInput, ctx: PlanContext): LaunchPlan {
       };
     }
     if (product.removed) errors.push('This product is no longer in Shopify');
-    if (!product.advertise) warnings.push('This product is not marked "Advertise" on the Products tab');
+    if (!product.advertise) warnings.push('Note only: this product is not marked "Advertise" on the Products tab (launching marks it)');
     const link = product.onlineUrl && /^https:\/\//.test(product.onlineUrl) ? product.onlineUrl : null;
     if (!link) errors.push('The product has no https store link (is it published on the online store?)');
     if (!cbo && !(r.dailyBudget >= 89)) errors.push('Daily budget must be at least \u20b989');

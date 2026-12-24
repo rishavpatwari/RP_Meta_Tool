@@ -1,7 +1,7 @@
 import { and, eq, inArray, isNull, or } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '@/db';
-import { adAccounts, assets, brands, brandAdAccounts, copyVariants, interestGroups, launches, type LaunchRowInput } from '@/db/schema';
+import { adAccounts, assets, brands, products, brandAdAccounts, copyVariants, interestGroups, launches, type LaunchRowInput } from '@/db/schema';
 import type { BrandRole } from '@/db/schema';
 import { liveAllowed } from '@/lib/meta';
 import { canTransition } from '@/lib/status';
@@ -203,8 +203,14 @@ export async function runQuickLaunch(
   }
   if (!v.ok) return { ok: false, launchId: launch.id, mode, log, message: 'The check found problems. Fix them below and press the button again.' };
   if (p.op === 'check') return { ok: true, launchId: launch.id, mode, log, message: 'Check passed. Nothing was created.' };
+  // Launching a product means advertising it; mark it so (a tool-only flag, nothing changes in Shopify).
+  await db.update(products).set({ advertise: true }).where(and(eq(products.id, p.productId), eq(products.brandId, brand.id), eq(products.advertise, false)));
   try {
     const b = await buildLaunch(brand, launch.id);
+    // Show what the build itself said (Meta's own refusals), not only the check before it.
+    const [built] = await db.select().from(launches).where(eq(launches.id, launch.id)).limit(1);
+    const buildLog = (built?.log ?? []).slice(after?.log.length ?? 0).filter(l => l.level !== 'info').map(l => ({ level: l.level, text: l.text }));
+    if (buildLog.length) log.unshift(...buildLog);
     await audit({ userId: user.id, brandId: brand.id, action: 'launch_build', entityType: 'launch', entityId: launch.id, detail: b });
     return {
       ok: !b.failures,
