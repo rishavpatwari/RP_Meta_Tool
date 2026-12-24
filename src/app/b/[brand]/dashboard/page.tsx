@@ -8,6 +8,8 @@ import { DASH_VIEWS, fetchDashboard, VIEW_LEVEL, type DashView } from '@/lib/rep
 import { STALE_MS, ageLabel, withFreshness } from '@/lib/report/stored';
 import { AGE_BUCKETS, COLS, QUICK_FILTERS, STATUS_FILTERS, ageBucket, applyFilters, num, pc, rs, x2, type RowFilters } from '@/lib/report/table';
 import { RefreshBar } from '@/components/refresh-bar';
+import { SyncBar } from '@/components/sync-bar';
+import { syncState } from '@/lib/sync/read';
 import { Bars, TrendChart } from '@/components/charts';
 import { Funnel, Kpi, LearningBadge, Share, SlotChart, StatusPill, Thumb, cppTone } from '@/components/dash';
 import { Flash, type SearchParams } from '@/components/ui';
@@ -104,7 +106,10 @@ export default async function DashboardPage({ params, searchParams }: { params: 
   const mode = account && readAllowed(account) ? 'live' : 'demo';
   // Saved numbers open at once; the Refresh bar asks Meta again when they are old.
   const t0 = Date.now();
-  const { value: data, oldest } = await withFreshness('saved', () => fetchDashboard(brand, account, accounts, view, range, { breakdown: kind }));
+  const [{ value: data, oldest, fromSync }, sync] = await Promise.all([
+    withFreshness('saved', () => fetchDashboard(brand, account, accounts, view, range, { breakdown: kind })),
+    mode === 'live' && account ? syncState(account.metaAccountId) : Promise.resolve(null)
+  ]);
   const loadMs = Date.now() - t0;
   const { main, error } = data;
 
@@ -294,9 +299,36 @@ export default async function DashboardPage({ params, searchParams }: { params: 
           {data.prev && ` · arrows compare with ${prevSpan.since} to ${prevSpan.until}`}
         </span>
       </div>
-      <p className="muted small" style={{ marginTop: 4 }}>Flags, alerts and hints only suggest; nothing here changes an ad in Meta.</p>
+      <p className="muted small" style={{ marginTop: 4 }}>
+        Flags, alerts and hints only suggest; nothing here changes an ad in Meta.
+        {mode === 'live' && account && sync?.coveredSince && (
+          <>
+            {' '}
+            <a href={`${base}/download?${new URLSearchParams(Object.entries({ account: account.id, range: current.range, since: current.since, until: current.until, scope: current.scope }).filter(([, v]) => v) as Array<[string, string]>).toString()}`}>
+              Download ZIP of CSVs
+            </a>{' '}
+            <span title="Day by day and hour by hour for campaigns, ad sets and ads, plus the splits, read straight from the database">(daily, hourly, splits)</span>
+          </>
+        )}
+      </p>
       <Flash searchParams={searchParams} />
-      {mode === 'live' && account && (
+      {mode === 'live' && account && sync && (
+        <SyncBar
+          brand={brand.slug}
+          account={account.id}
+          covered={!!sync.coveredSince}
+          initial={{
+            running: !!sync.running,
+            lastOk: sync.lastOk?.toISOString() ?? null,
+            failedInRow: sync.failedInRow,
+            run: (() => {
+              const r = sync.running ?? sync.last;
+              return r ? { id: r.id, mode: r.mode, status: r.status, step: r.step, stepsDone: r.stepsDone, stepsTotal: r.stepsTotal, rows: r.rows, error: r.error, startedAt: r.startedAt.toISOString(), finishedAt: r.finishedAt?.toISOString() ?? null } : null;
+            })()
+          }}
+        />
+      )}
+      {mode === 'live' && account && !fromSync && (
         <RefreshBar
           brand={brand.slug}
           account={account.id}

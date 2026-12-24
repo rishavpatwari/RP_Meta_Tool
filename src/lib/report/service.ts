@@ -4,7 +4,8 @@ import { adAccounts, assets, brandAdAccounts, brands, launches, metaReads } from
 import { accountCtx, providerFor, readAllowed, tokenFrom, tokenShapeProblem, type BreakdownKind, type ReportRow } from '@/lib/meta';
 import { attribute, type BrandKey } from './attribution';
 import { rangeDays, type DateRange, type Level } from './metrics';
-import { stored, type ReadStore } from './stored';
+import { noteSaved, stored, type ReadStore } from './stored';
+import { covers, dbBreakdown, dbDaily, dbPlacements, dbReport, syncState, type SyncState } from '@/lib/sync/read';
 
 type Brand = typeof brands.$inferSelect;
 type Account = typeof adAccounts.$inferSelect;
@@ -29,6 +30,16 @@ const dbStore: ReadStore = {
   }
 };
 
+/** The sync's state for an account, looked up at most once every few seconds. */
+const stateMemo = new Map<string, { at: number; p: Promise<SyncState> }>();
+function savedState(account: Account): Promise<SyncState> {
+  const hit = stateMemo.get(account.metaAccountId);
+  if (hit && Date.now() - hit.at < 5000) return hit.p;
+  const p = syncState(account.metaAccountId).catch(() => ({ coveredSince: null, lastOk: null, running: null, last: null, failedInRow: 0 }) as SyncState);
+  stateMemo.set(account.metaAccountId, { at: Date.now(), p });
+  return p;
+}
+
 /** Demo numbers are made on the spot; live answers come from the saved copy unless a refresh asks Meta again. */
 function viaStore<T>(mode: 'demo' | 'live', key: string, accountId: string, fetch: () => Promise<T>): Promise<T> {
   return mode === 'demo' ? fetch() : stored(dbStore, `${key}|${accountId}`, accountId, fetch);
@@ -41,7 +52,7 @@ export async function brandAccounts(brand: Brand): Promise<Account[]> {
 }
 
 /** Every brand that can appear in this account: those linked to it (live), or all brands (the shared demo account). */
-async function brandKeys(account: Account | null): Promise<BrandKey[]> {
+export async function brandKeys(account: Account | null): Promise<BrandKey[]> {
   const rows = account
     ? (await db.select({ b: brands }).from(brandAdAccounts).innerJoin(brands, eq(brands.id, brandAdAccounts.brandId)).where(eq(brandAdAccounts.adAccountId, account.id))).map(r => r.b)
     : await db.select().from(brands);
@@ -49,7 +60,7 @@ async function brandKeys(account: Account | null): Promise<BrandKey[]> {
 }
 
 /** Campaigns this tool built know their brand for certain. */
-async function knownCampaigns(account: Account | null): Promise<Map<string, string>> {
+export async function knownCampaigns(account: Account | null): Promise<Map<string, string>> {
   const rows = await db
     .select({ brandId: launches.brandId, map: launches.map })
     .from(launches)
@@ -101,10 +112,14 @@ export async function loadRows(brand: Brand, account: Account | null, level: Lev
   const provider = providerFor(mode);
   const acct = accountCtx(brand, account, mode);
   const keys = await brandKeys(mode === 'live' ? account : null);
+  const { since, until } = rangeDays(range);
+  const saved = mode === 'live' && account ? await savedState(account) : null;
+  const fromDb = saved !== null && covers(saved, since);
+  if (fromDb) noteSaved(saved.lastOk);
   const [rows, campaigns, placements, known] = await Promise.all([
-    reportVia(mode, acct, level, range, account?.purchaseAction ?? null),
-    level === 'campaign' ? Promise.resolve(null) : reportVia(mode, acct, 'campaign', range, account?.purchaseAction ?? null),
-    viaStore(mode, 'p', acct.accountId, () => provider.placements(acct)),
+    fromDb ? dbReport(acct.accountId, level, since, until) : reportVia(mode, acct, level, range, account?.purchaseAction ?? null),
+    level === 'campaign' ? Promise.resolve(null) : fromDb ? dbReport(acct.accountId, 'campaign', since, until) : reportVia(mode, acct, 'campaign', range, account?.purchaseAction ?? null),
+    fromDb ? dbPlacements(acct.accountId) : viaStore(mode, 'p', acct.accountId, () => provider.placements(acct)),
     knownCampaigns(mode === 'live' ? account : null)
   ]);
   const camps = (campaigns ?? rows).map(r => ({ id: r.id, name: r.name }));
@@ -124,8 +139,13 @@ export async function loadDaily(brand: Brand, account: Account | null, range: Da
   const mode: 'demo' | 'live' = account && readAllowed(account) ? 'live' : 'demo';
   const acct = accountCtx(brand, account, mode);
   const pa = account?.purchaseAction ?? null;
-  const rows = await viaStore(mode, `d2|${level}|${JSON.stringify(range)}|${pa ?? ''}`, acct.accountId, () => providerFor(mode).daily(acct, { range, purchaseAction: pa, level }));
   const { since, until } = rangeDays(range);
+  const saved = mode === 'live' && account ? await savedState(account) : null;
+  const fromDb = saved !== null && covers(saved, since);
+  if (fromDb) noteSaved(saved.lastOk);
+  const rows = fromDb
+    ? await dbDaily(acct.accountId, level, since, until)
+    : await viaStore(mode, `d2|${level}|${JSON.stringify(range)}|${pa ?? ''}`, acct.accountId, () => providerFor(mode).daily(acct, { range, purchaseAction: pa, level }));
   return { rows: campaignIds ? rows.filter(r => campaignIds.has(r.campaignId)) : rows, since, until };
 }
 
@@ -154,6 +174,12 @@ export async function loadBreakdown(brand: Brand, account: Account | null, range
   const mode: 'demo' | 'live' = account && readAllowed(account) ? 'live' : 'demo';
   const acct = accountCtx(brand, account, mode);
   const pa = account?.purchaseAction ?? null;
+  const { since, until } = rangeDays(range);
+  const saved = mode === 'live' && account ? await savedState(account) : null;
+  if (saved && covers(saved, since, kind === 'hour' ? 'hourly' : 'breakdown')) {
+    noteSaved(saved.lastOk);
+    return dbBreakdown(acct.accountId, kind, since, until);
+  }
   return viaStore(mode, `b|${kind}|${JSON.stringify(range)}|${pa ?? ''}`, acct.accountId, () => providerFor(mode).breakdown(acct, { range, purchaseAction: pa, kind }));
 }
 

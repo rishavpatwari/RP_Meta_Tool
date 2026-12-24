@@ -27,6 +27,27 @@ export function rangeParams(range: DateRange): J {
   return 'since' in range ? { time_range: { since: range.since, until: range.until } } : { date_preset: range.preset };
 }
 
+/** Meta reports how much of the account's request allowance is used; above 80% the sync slows down. */
+let slowUntil = 0;
+export function noteUsage(...headers: Array<string | null>) {
+  for (const h of headers) {
+    if (!h) continue;
+    try {
+      const j = JSON.parse(h) as unknown;
+      const list: Array<Record<string, number>> = Array.isArray(j) ? (j as Array<Record<string, number>>) : Object.values(j as Record<string, unknown>).flat() as Array<Record<string, number>>;
+      for (const u of Array.isArray(list) ? list : [list]) {
+        const pct = Math.max(Number(u.call_count ?? 0), Number(u.total_time ?? 0), Number(u.total_cputime ?? 0), Number(u.acc_id_util_pct ?? 0));
+        const regain = Number(u.estimated_time_to_regain_access ?? 0);
+        if (regain > 0) slowUntil = Math.max(slowUntil, Date.now() + regain * 60_000);
+        else if (pct >= 90) slowUntil = Math.max(slowUntil, Date.now() + 60_000);
+        else if (pct >= 80) slowUntil = Math.max(slowUntil, Date.now() + 15_000);
+      }
+    } catch {
+      /* not JSON: ignore */
+    }
+  }
+}
+
 const INSIGHT_FIELDS = 'campaign_id,campaign_name,adset_id,adset_name,ad_id,ad_name,spend,impressions,reach,inline_link_clicks,actions,action_values';
 
 /** A short memory of report answers, so moving between dashboard views doesn't ask Meta the same thing again. */
@@ -149,15 +170,20 @@ export class LiveProvider implements AdsProvider {
       init.body = body;
     }
     for (let attempt = 0; ; attempt++) {
+      // When Meta said the account is busy, wait before asking again.
+      const wait = slowUntil - Date.now();
+      if (wait > 0) await new Promise(r => setTimeout(r, Math.min(wait, 120_000)));
       const res = await fetch(url, init);
+      noteUsage(res.headers.get('x-business-use-case-usage'), res.headers.get('x-ad-account-usage'));
       const json = (await res.json().catch(() => ({}))) as J & { error?: { message?: string; error_user_msg?: string; code?: number; error_subcode?: number; is_transient?: boolean } };
       if (res.ok && !json.error) return json;
       const e = json.error ?? {};
       const code = e.code;
-      const retryable = !!e.is_transient || res.status >= 500 || code === 1 || code === 2 || code === 4 || code === 17 || code === 613 || code === 80004;
+      const throttled = code === 4 || code === 17 || code === 613 || code === 80000 || code === 80003 || code === 80004;
+      const retryable = !!e.is_transient || res.status >= 500 || code === 1 || code === 2 || throttled;
       const msg = `${e.error_user_msg || e.message || `HTTP ${res.status}`}${code ? ` (code ${code}${e.error_subcode ? `/${e.error_subcode}` : ''})` : ''}`;
-      if (retryable && attempt < 2) {
-        await new Promise(r => setTimeout(r, 3000 * (attempt + 1)));
+      if (retryable && attempt < (throttled ? 3 : 2)) {
+        await new Promise(r => setTimeout(r, throttled ? 30_000 * (attempt + 1) : 3000 * (attempt + 1)));
         continue;
       }
       throw new MetaError(msg, { code, subcode: e.error_subcode, retryable });
@@ -377,6 +403,63 @@ export class LiveProvider implements AdsProvider {
       status: 'PAUSED'
     });
     return { creativeId, adId: String(ad.id) };
+  }
+
+  /** Read-only, for the sync: every campaign, ad set or ad with the fields the dashboard shows. */
+  async syncObjects(acct: AccountCtx, level: Level): Promise<J[]> {
+    const edge = level === 'campaign' ? 'campaigns' : level === 'adset' ? 'adsets' : 'ads';
+    const fields =
+      level === 'campaign'
+        ? 'id,name,effective_status,daily_budget,created_time,bid_strategy'
+        : level === 'adset'
+          ? 'id,name,effective_status,daily_budget,created_time,bid_strategy,bid_amount,bid_constraints,learning_stage_info{status},campaign{id,name}'
+          : 'id,name,effective_status,created_time,creative{thumbnail_url,image_url,actor_id,object_story_spec{page_id,instagram_user_id}},adset{id,name},campaign{id,name}';
+    const list = (f: string) =>
+      this.all(acct, `act_${acct.accountId}/${edge}`, {
+        fields: f,
+        filtering: [{ field: 'effective_status', operator: 'IN', value: ['ACTIVE', 'PAUSED', 'CAMPAIGN_PAUSED', 'ADSET_PAUSED', 'IN_PROCESS', 'WITH_ISSUES', 'PENDING_REVIEW', 'DISAPPROVED', 'ARCHIVED'] }],
+        limit: '500'
+      }, 40);
+    const objs = await list(fields).catch(e => {
+      if (level !== 'adset') throw e;
+      return list(fields.replace(',learning_stage_info{status}', ''));
+    });
+    return objs.map(o => ({
+      ...o,
+      _learning: level === 'adset' ? learningOf(o.learning_stage_info as J | undefined) : null,
+      _bid: level === 'campaign' ? null : bidOf(o),
+      _thumb: level === 'ad' ? thumbOf(o) : null
+    }));
+  }
+
+  /**
+   * Read-only, for the sync: raw insight rows. Big pulls go through Meta's background report jobs
+   * (start, wait, read), which Meta prefers for long date ranges; if a job fails, it asks directly.
+   */
+  async syncInsights(acct: AccountCtx, params: J, opts: { background: boolean; onWait?: (pct: number) => void }): Promise<J[]> {
+    const path = `act_${acct.accountId}/insights`;
+    if (opts.background) {
+      try {
+        const run = (await this.graph(acct, 'POST', path, params)) as { report_run_id?: string };
+        if (run.report_run_id) {
+          const id = String(run.report_run_id);
+          const until = Date.now() + 12 * 60_000;
+          for (;;) {
+            const st = (await this.graph(acct, 'GET', id, { fields: 'async_status,async_percent_completion' })) as { async_status?: string; async_percent_completion?: number };
+            if (st.async_status === 'Job Completed') break;
+            if (st.async_status === 'Job Failed' || st.async_status === 'Job Skipped') throw new MetaError(`Meta's report job ended: ${st.async_status}`);
+            if (Date.now() > until) throw new MetaError("Meta's report job took too long");
+            opts.onWait?.(Number(st.async_percent_completion ?? 0));
+            await new Promise(r => setTimeout(r, 2500));
+          }
+          return await this.all(acct, `${id}/insights`, { limit: '500' }, 400);
+        }
+      } catch (e) {
+        if (!(e instanceof MetaError) || /token|permission|OAuth|code 190|code 200|code 10\b/i.test(e.message)) throw e;
+        // fall through and ask directly
+      }
+    }
+    return this.all(acct, path, { ...params, limit: '500' }, 400);
   }
 
   private async all(acct: AccountCtx, path: string, params: J, maxPages = 10): Promise<J[]> {

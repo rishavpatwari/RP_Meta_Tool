@@ -15,14 +15,22 @@ export type ReadStore = {
   put(key: string, accountKey: string, value: unknown): Promise<void>;
 };
 
-type Ctx = { freshness: Freshness; oldest: Date | null; fromMeta: number };
+type Ctx = { freshness: Freshness; oldest: Date | null; fromMeta: number; fromSync?: boolean };
 const als = new AsyncLocalStorage<Ctx>();
 
 /** Runs fn with a freshness policy and reports how old the oldest saved answer it used was. */
-export async function withFreshness<T>(freshness: Freshness, fn: () => Promise<T>): Promise<{ value: T; oldest: Date | null; fromMeta: number }> {
+export async function withFreshness<T>(freshness: Freshness, fn: () => Promise<T>): Promise<{ value: T; oldest: Date | null; fromMeta: number; fromSync: boolean }> {
   const ctx: Ctx = { freshness, oldest: null, fromMeta: 0 };
   const value = await als.run(ctx, fn);
-  return { value, oldest: ctx.oldest, fromMeta: ctx.fromMeta };
+  return { value, oldest: ctx.oldest, fromMeta: ctx.fromMeta, fromSync: !!ctx.fromSync };
+}
+
+/** Numbers read from the synced tables count with the time of the last finished sync. */
+export function noteSaved(at: Date | null) {
+  const ctx = als.getStore();
+  if (!ctx) return;
+  ctx.fromSync = true;
+  if (at && (!ctx.oldest || at < ctx.oldest)) ctx.oldest = at;
 }
 
 /** True inside a Refresh, so short in-memory copies are skipped too. */

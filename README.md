@@ -127,3 +127,7 @@ Images need the Noto fonts; the Docker image installs `fonts-noto-core`. For loc
 - **Phase 2 (done):** AI copy drafts, template images, launch planner with Meta's pre-check, always paused. Still to come: AI scenes around the real pack, video.
 - **Phase 3:** reports by product, asset, copy and language from Meta spend and Shopify orders; Meta catalog ads fed from Shopify; AI scenes around the real pack.
 - **Phase 4:** connect Dr Nourish and Pepzyde Plus stores and accounts; per-brand auto-pilot rules, each in dry-run first.
+
+## Meta sync and ZIP download
+
+The dashboard reads Meta numbers from the database, filled every 30 minutes (and the last 28 days each night). "Fetch now" shows live progress; "Download ZIP of CSVs" streams daily and hourly rows for campaigns, ad sets and ads straight from the database. Setup and details: [docs/META-SYNC.md](docs/META-SYNC.md).

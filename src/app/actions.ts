@@ -36,7 +36,8 @@ import { LAYOUT_KEYS, SIZE_KEYS, type LayoutKey, type SizeKey } from '@/lib/crea
 import { writerLabel } from '@/lib/ai/copywriter';
 import { acceptInbox, assignInboxProduct, dismissInbox } from '@/lib/services/inbox';
 import { DASH_VIEWS, fetchDashboard, type DashView } from '@/lib/report/dashboard';
-import { BREAKDOWNS, type BreakdownKind } from '@/lib/meta';
+import { BREAKDOWNS, tokenFrom, type BreakdownKind } from '@/lib/meta';
+import { hasBackfill, runMetaSync } from '@/lib/sync/meta-sync';
 import { brandAccounts } from '@/lib/report/service';
 import { withFreshness } from '@/lib/report/stored';
 import { parseRange } from '@/lib/report/metrics';
@@ -741,4 +742,16 @@ export async function refreshDashboardAction(input: { brand: string; account: st
   const range = parseRange(String(input.range ?? ''), String(input.since ?? ''), String(input.until ?? ''));
   const { value } = await withFreshness('refresh', () => fetchDashboard(brand, account, accounts, view, range, { breakdown }));
   return { ok: !value.error, error: value.error ?? undefined, ms: Date.now() - t0 };
+}
+
+/** Dashboard "Fetch now": reads Meta into the database for this account (reads only). Runs until done; the page polls its progress. */
+export async function startMetaSyncAction(input: { brand: string; account: string }): Promise<{ ok: boolean; status: string; error?: string | null }> {
+  const { brand } = await requireBrand(String(input.brand));
+  const accounts = await brandAccounts(brand);
+  const account = accounts.find(a => a.id === input.account);
+  if (!account) return { ok: false, status: 'failed', error: 'This ad account is not linked to the brand' };
+  if (!tokenFrom(account.tokenEnv)) return { ok: false, status: 'failed', error: 'No Meta token for this account on the server' };
+  const mode = (await hasBackfill(account.metaAccountId)) ? 'quick' : 'backfill';
+  const r = await runMetaSync(account, mode, 'button');
+  return { ok: r.status !== 'failed', status: r.status, error: r.error ?? null };
 }

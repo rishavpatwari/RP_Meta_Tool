@@ -135,3 +135,5 @@ tr.total td { font-weight: 600; background: #faf9f6; }
 .dashnav { padding: 0; border: 0; background: none; margin-bottom: 12px; }
 .dashnav a { padding: 8px 10px; }
 .warn-text { color: var(--warn); }
+.progress { background: #efebe2; border-radius: 999px; height: 8px; overflow: hidden; }
+.progress span { display: block; height: 8px; background: var(--accent); border-radius: 999px; transition: width .6s ease; }

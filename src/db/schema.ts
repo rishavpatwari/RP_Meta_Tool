@@ -9,7 +9,12 @@ import {
   timestamp,
   primaryKey,
   uniqueIndex,
-  index
+  index,
+  bigint,
+  smallint,
+  date,
+  doublePrecision,
+  bigserial
 } from 'drizzle-orm/pg-core';
 
 /** Review lifecycle shared by assets and copy. "live" is only set by the launch engine (Phase 2). */
@@ -398,4 +403,115 @@ export const metaReads = pgTable(
     usedAt: timestamp('used_at', { withTimezone: true }).notNull().defaultNow()
   },
   t => [index('meta_reads_account_idx').on(t.accountKey), index('meta_reads_used_idx').on(t.usedAt)]
+);
+
+// ---------------------------------------------------------------------------
+// Meta numbers kept in our own database by the 30-minute sync. The dashboard
+// and the ZIP download read these tables; nothing here writes to Meta.
+
+/** Campaigns, ad sets and ads as Meta last described them, with the brand each belongs to. */
+export const metaObjects = pgTable(
+  'meta_objects',
+  {
+    accountKey: text('account_key').notNull(),
+    id: text('id').notNull(),
+    level: text('level').$type<'campaign' | 'adset' | 'ad'>().notNull(),
+    name: text('name').notNull().default(''),
+    status: text('status').notNull().default(''),
+    campaignId: text('campaign_id').notNull().default(''),
+    campaignName: text('campaign_name').notNull().default(''),
+    adsetId: text('adset_id'),
+    adsetName: text('adset_name'),
+    /** brand id this row was matched to, or null when no brand fits */
+    brandId: uuid('brand_id'),
+    dailyBudget: doublePrecision('daily_budget'),
+    createdTime: timestamp('created_time', { withTimezone: true }),
+    learning: text('learning'),
+    bid: jsonb('bid').$type<{ strategy: string | null; amount: number | null; roasFloor: number | null } | null>(),
+    thumbnail: text('thumbnail'),
+    pageId: text('page_id'),
+    instagramId: text('instagram_id'),
+    seenAt: timestamp('seen_at', { withTimezone: true }).notNull().defaultNow()
+  },
+  t => [primaryKey({ columns: [t.accountKey, t.id] }), index('meta_objects_level_idx').on(t.accountKey, t.level)]
+);
+
+const metricCols = () => ({
+  spend: doublePrecision('spend').notNull().default(0),
+  impressions: bigint('impressions', { mode: 'number' }).notNull().default(0),
+  clicks: bigint('clicks', { mode: 'number' }).notNull().default(0),
+  purchases: doublePrecision('purchases').notNull().default(0),
+  metaPurchases: doublePrecision('meta_purchases').notNull().default(0),
+  purchaseValue: doublePrecision('purchase_value').notNull().default(0),
+  landingPageViews: bigint('landing_page_views', { mode: 'number' }).notNull().default(0),
+  addToCart: bigint('add_to_cart', { mode: 'number' }).notNull().default(0),
+  initiateCheckout: bigint('initiate_checkout', { mode: 'number' }).notNull().default(0),
+  syncedAt: timestamp('synced_at', { withTimezone: true }).notNull().defaultNow()
+});
+
+/** One campaign, ad set or ad on one day (India time), with that day's reach and frequency. Kept for good. */
+export const metaDaily = pgTable(
+  'meta_daily',
+  {
+    accountKey: text('account_key').notNull(),
+    level: text('level').$type<'campaign' | 'adset' | 'ad'>().notNull(),
+    objectId: text('object_id').notNull(),
+    day: date('day').notNull(),
+    reach: bigint('reach', { mode: 'number' }).notNull().default(0),
+    frequency: doublePrecision('frequency'),
+    ...metricCols()
+  },
+  t => [primaryKey({ columns: [t.accountKey, t.level, t.objectId, t.day] }), index('meta_daily_day_idx').on(t.accountKey, t.level, t.day)]
+);
+
+/** One campaign, ad set or ad in one hour of one day (account time). Meta gives no reach per hour. Kept 30 days. */
+export const metaHourly = pgTable(
+  'meta_hourly',
+  {
+    accountKey: text('account_key').notNull(),
+    level: text('level').$type<'campaign' | 'adset' | 'ad'>().notNull(),
+    objectId: text('object_id').notNull(),
+    day: date('day').notNull(),
+    hour: smallint('hour').notNull(),
+    ...metricCols()
+  },
+  t => [primaryKey({ columns: [t.accountKey, t.level, t.objectId, t.day, t.hour] }), index('meta_hourly_day_idx').on(t.accountKey, t.level, t.day)]
+);
+
+/** One campaign's numbers for one slice (age group, placement, state…) on one day. Kept 90 days. */
+export const metaBreakdowns = pgTable(
+  'meta_breakdowns',
+  {
+    accountKey: text('account_key').notNull(),
+    kind: text('kind').notNull(),
+    campaignId: text('campaign_id').notNull(),
+    day: date('day').notNull(),
+    slice: text('slice').notNull(),
+    reach: bigint('reach', { mode: 'number' }).notNull().default(0),
+    ...metricCols()
+  },
+  t => [primaryKey({ columns: [t.accountKey, t.kind, t.campaignId, t.day, t.slice] }), index('meta_breakdowns_day_idx').on(t.accountKey, t.kind, t.day)]
+);
+
+/** Each sync: what started it, where it is now and how it ended. The dashboard's progress bar reads this. */
+export const metaSyncRuns = pgTable(
+  'meta_sync_runs',
+  {
+    id: bigserial('id', { mode: 'number' }).primaryKey(),
+    accountKey: text('account_key').notNull(),
+    mode: text('mode').$type<'quick' | 'nightly' | 'backfill'>().notNull(),
+    trigger: text('trigger').$type<'schedule' | 'button'>().notNull(),
+    status: text('status').$type<'running' | 'ok' | 'failed'>().notNull().default('running'),
+    step: text('step').notNull().default(''),
+    stepsDone: integer('steps_done').notNull().default(0),
+    stepsTotal: integer('steps_total').notNull().default(0),
+    rows: integer('rows').notNull().default(0),
+    since: date('since'),
+    until: date('until'),
+    error: text('error'),
+    startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+    heartbeatAt: timestamp('heartbeat_at', { withTimezone: true }).notNull().defaultNow()
+  },
+  t => [index('meta_sync_runs_acct_idx').on(t.accountKey, t.startedAt)]
 );
