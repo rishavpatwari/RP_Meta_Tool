@@ -343,65 +343,79 @@ export default async function DashboardPage({ params, searchParams }: { params: 
         />
       )}
 
-      <form className="filters">
-        <input type="hidden" name="view" value={current.view} />
-        {current.bd && <input type="hidden" name="bd" value={current.bd} />}
-        <select name="account" defaultValue={current.account} style={{ maxWidth: 240 }}>
-          <option value="demo">Demo account</option>
-          {accounts.map(a => <option key={a.id} value={a.id}>{a.name}{readAllowed(a) ? '' : ' (demo: no token yet)'}</option>)}
-        </select>
-        <select name="range" defaultValue={current.range || 'last_7d'}>
-          {PRESETS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-        </select>
-        <span className="small muted">or</span>
-        <input type="date" name="since" defaultValue={current.since} />
-        <input type="date" name="until" defaultValue={current.until} />
-        <select name="scope" defaultValue={scope}>
-          <option value="brand">Only {brand.name}</option>
-          <option value="all">Every brand in this account</option>
-          <option value="none">Not matched to a brand</option>
-        </select>
-        {showFilters && (
-          <>
-            <select name="status" defaultValue={filters.status}>{STATUS_FILTERS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
-            <select name="quick" defaultValue={filters.quick}>{QUICK_FILTERS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
-            {filters.quick === 'custom' && (
-              <>
-                <input name="minSpend" defaultValue={current.minSpend} placeholder="Spend from ₹" style={{ maxWidth: 110 }} inputMode="numeric" />
-                <input name="maxSpend" defaultValue={current.maxSpend} placeholder="Spend to ₹" style={{ maxWidth: 110 }} inputMode="numeric" />
-                <input name="minCpp" defaultValue={current.minCpp} placeholder="Cost/purchase from ₹" style={{ maxWidth: 150 }} inputMode="numeric" />
-                <input name="maxCpp" defaultValue={current.maxCpp} placeholder="Cost/purchase to ₹" style={{ maxWidth: 140 }} inputMode="numeric" />
-              </>
-            )}
-            <input type="search" name="q" defaultValue={current.q} placeholder="Search names" style={{ maxWidth: 170 }} />
-          </>
-        )}
-        {(view === 'top' || view === 'daywise' || view === 'overview') && (
-          <label className="inline small" style={{ margin: 0 }}>
-            Target cost / purchase ₹ <input name="target" defaultValue={current.target || '250'} style={{ maxWidth: 80 }} inputMode="numeric" />
-          </label>
-        )}
-        {view === 'idle' && (
-          <label className="inline small" style={{ margin: 0 }}>
-            Spent under ₹ <input name="idle" defaultValue={current.idle || '50'} style={{ maxWidth: 70 }} inputMode="numeric" />
-          </label>
-        )}
-        {view === 'ages' && (
-          <select name="lvl" defaultValue={ageLevel}>
-            <option value="campaign">Campaigns</option>
-            <option value="adset">Ad sets</option>
-            <option value="ad">Ads</option>
-          </select>
-        )}
-        <button>Show</button>
-        {(filters.status || filters.quick || filters.q) && <Link className="small" href={link({ status: '', quick: '', q: '', minSpend: '', maxSpend: '', minCpp: '', maxCpp: '' })}>Clear filters</Link>}
-      </form>
-
-      <nav className="tabs dashnav">
+      <div className="panel" style={{ paddingBottom: 12 }}>
+        <nav className="subtabs">
         {DASH_VIEWS.map(([k, l]) => (
           <Link key={k} href={link({ view: k === 'overview' ? '' : k, campaign: k === 'adsets' || k === 'ads' ? filters.campaignId : '', adset: k === 'ads' ? filters.adsetId : '', sort: '', dir: '' })} className={view === k ? 'on' : ''}>{l}</Link>
         ))}
       </nav>
+        <form className="filters">
+          <input type="hidden" name="view" value={current.view} />
+          {current.bd && <input type="hidden" name="bd" value={current.bd} />}
+          <select name="account" defaultValue={current.account} style={{ maxWidth: 240 }}>
+            <option value="demo">Demo account</option>
+            {accounts.map(a => <option key={a.id} value={a.id}>{a.name}{readAllowed(a) ? '' : ' (demo: no token yet)'}</option>)}
+          </select>
+          <select name="range" defaultValue={current.range || 'last_7d'}>
+            {PRESETS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+          </select>
+          <span className="small muted">or</span>
+          <input type="date" name="since" defaultValue={current.since} />
+          <input type="date" name="until" defaultValue={current.until} />
+          <select name="scope" defaultValue={scope}>
+            <option value="brand">Only {brand.name}</option>
+            <option value="all">Every brand in this account</option>
+            <option value="none">Not matched to a brand</option>
+          </select>
+          {showFilters && (
+            <>
+              <select name="status" defaultValue={filters.status}>{STATUS_FILTERS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+              <select name="quick" defaultValue={filters.quick}>{QUICK_FILTERS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+              {filters.quick === 'custom' && (
+                <>
+                  <input name="minSpend" defaultValue={current.minSpend} placeholder="Spend from ₹" style={{ maxWidth: 110 }} inputMode="numeric" />
+                  <input name="maxSpend" defaultValue={current.maxSpend} placeholder="Spend to ₹" style={{ maxWidth: 110 }} inputMode="numeric" />
+                  <input name="minCpp" defaultValue={current.minCpp} placeholder="Cost/purchase from ₹" style={{ maxWidth: 150 }} inputMode="numeric" />
+                  <input name="maxCpp" defaultValue={current.maxCpp} placeholder="Cost/purchase to ₹" style={{ maxWidth: 140 }} inputMode="numeric" />
+                </>
+              )}
+              <input type="search" name="q" defaultValue={current.q} placeholder="Search names" style={{ maxWidth: 170 }} />
+            </>
+          )}
+          {(view === 'top' || view === 'daywise' || view === 'overview') && (
+            <label className="inline small" style={{ margin: 0 }}>
+              Target cost / purchase ₹ <input name="target" defaultValue={current.target || '250'} style={{ maxWidth: 80 }} inputMode="numeric" />
+            </label>
+          )}
+          {view === 'idle' && (
+            <label className="inline small" style={{ margin: 0 }}>
+              Spent under ₹ <input name="idle" defaultValue={current.idle || '50'} style={{ maxWidth: 70 }} inputMode="numeric" />
+            </label>
+          )}
+          {view === 'ages' && (
+            <select name="lvl" defaultValue={ageLevel}>
+              <option value="campaign">Campaigns</option>
+              <option value="adset">Ad sets</option>
+              <option value="ad">Ads</option>
+            </select>
+          )}
+          <button>Show</button>
+          {(filters.status || filters.quick || filters.q) && <Link className="small" href={link({ status: '', quick: '', q: '', minSpend: '', maxSpend: '', minCpp: '', maxCpp: '' })}>Clear filters</Link>}
+        </form>
+        {showFilters && (
+          <div className="filters" style={{ marginTop: 8, marginBottom: 0 }}>
+            <span className="small muted" style={{ fontWeight: 700 }}>Quick:</span>
+            <Link className={`q-good${filters.status === 'active' ? ' on' : ''}`} href={link({ status: filters.status === 'active' ? '' : 'active' })}>Active only</Link>
+            <Link className={`q-sky${filters.quick === 'low' ? ' on' : ''}`} href={link({ quick: filters.quick === 'low' ? '' : 'low' })}>Spend &lt; ₹50</Link>
+            <Link className={`q-warn${filters.quick === 'cpt300' ? ' on' : ''}`} href={link({ quick: filters.quick === 'cpt300' ? '' : 'cpt300' })}>CPT &gt; ₹300</Link>
+            <Link className={`q-bad${filters.quick === 'cpt350' ? ' on' : ''}`} href={link({ quick: filters.quick === 'cpt350' ? '' : 'cpt350' })}>CPT &gt; ₹350</Link>
+            <Link className={`q-bad${filters.quick === 'zero' ? ' on' : ''}`} href={link({ quick: filters.quick === 'zero' ? '' : 'zero' })}>Spend &gt; ₹200, 0 sales</Link>
+            <Link className={`q-good${filters.quick === 'winners' ? ' on' : ''}`} href={link({ quick: filters.quick === 'winners' ? '' : 'winners' })}>Winners</Link>
+            <Link href={link({ status: '', quick: '', q: '', minSpend: '', maxSpend: '', minCpp: '', maxCpp: '' })}>Clear filters</Link>
+          </div>
+        )}
+      </div>
+
       {error && <div className="flash err">Couldn&apos;t read numbers from Meta: {error}</div>}
 
       {showKpis && (

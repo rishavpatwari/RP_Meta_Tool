@@ -167,13 +167,17 @@ export function planLaunch(input: LaunchInput, ctx: PlanContext): LaunchPlan {
     if (!(r.adsCount >= 1 && r.adsCount <= 10)) errors.push('Ads per ad set must be 1 to 10');
 
     let name = adsetName(ctx.brandCode, product, r.language, label, ig?.name ?? null);
+    // A folder-made ad set carries its folder (theme) name, so Ads Manager shows which theme it is.
+    if (r.route && !name.toLowerCase().includes(r.route.toLowerCase())) name = `${name} | ${r.route.slice(0, 40)}`;
     if (usedNames.has(name)) name = `${name} | ${r.key.slice(0, 4)}`;
     usedNames.add(name);
 
     const { picked, notes } = pickAssets(r, ctx.assets);
     warnings.push(...notes);
     if (picked.some(a => a.aspect === '9:16')) warnings.push('Some images are 9:16; they suit stories more than the feed');
-    const copies = ctx.copies.filter(c => c.language === r.language && (c.productId === r.productId || c.productId === null));
+    const pinned = r.copyId ? ctx.copies.filter(c => c.id === r.copyId) : [];
+    if (r.copyId && !pinned.length) errors.push('The chosen ad copy is no longer approved');
+    const copies = r.copyId ? pinned : ctx.copies.filter(c => c.language === r.language && (c.productId === r.productId || c.productId === null));
     copies.sort((a, b) => Number(b.productId === r.productId) - Number(a.productId === r.productId));
     if (!copies.length) errors.push(`No approved ${r.language} copy for this product yet`);
     if (!picked.length) errors.push(`No approved images for this product in ${r.language} (or without a language) yet`);

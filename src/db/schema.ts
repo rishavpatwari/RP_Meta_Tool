@@ -334,6 +334,8 @@ export type LaunchRowInput = {
   ageMin: number;
   ageMax: number;
   gender: 'all' | 'male' | 'female';
+  /** Use only this approved copy; empty = every approved copy for the product and language, in turn. */
+  copyId?: string | null;
 };
 
 export type LaunchInput = {

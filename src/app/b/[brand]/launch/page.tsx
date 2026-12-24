@@ -42,8 +42,17 @@ export default async function LaunchListPage({ params, searchParams }: { params:
       </p>
       <Flash searchParams={searchParams} />
       {canEdit(role) && (
-        <div className="panel">
-          <h3>New launch</h3>
+        <div className="panel ql-start">
+          <div>
+            <h3 style={{ margin: 0 }}>New campaign</h3>
+            <p className="small muted" style={{ margin: '4px 0 0' }}>One screen: pick the product, drop your creatives folder (each folder becomes an ad set), choose interests, create paused.</p>
+          </div>
+          <Link className="button primary" href={`/b/${brand.slug}/launch/new`}>New campaign</Link>
+        </div>
+      )}
+      {canEdit(role) && (
+        <details className="panel">
+          <summary>Advanced: build ad set by ad set</summary>
           <form action={createLaunchAction} className="row" style={{ alignItems: 'flex-end' }}>
             <input type="hidden" name="brand" value={brand.slug} />
             <div style={{ flex: 2, minWidth: 220 }}>
@@ -64,9 +73,9 @@ export default async function LaunchListPage({ params, searchParams }: { params:
                 {anyLive && <option value="live">Live Meta (paused)</option>}
               </select>
             </div>
-            <button className="primary">Start</button>
+            <button>Start</button>
           </form>
-        </div>
+        </details>
       )}
       <table>
         <thead>
