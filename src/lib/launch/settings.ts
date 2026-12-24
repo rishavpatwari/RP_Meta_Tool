@@ -14,13 +14,15 @@ export type Cta = 'SHOP_NOW' | 'ORDER_NOW' | 'BUY_NOW' | 'LEARN_MORE' | 'GET_OFF
 export const PLATFORMS = ['facebook', 'instagram', 'messenger', 'audience_network'] as const;
 export type Platform = (typeof PLATFORMS)[number];
 
-/** Meta's position names per platform, with plain labels. */
+/**
+ * Meta's position names per platform, with plain labels. Facebook "video feeds" is left out:
+ * Meta's API (v23) refuses it as deprecated, and older launches drop it automatically.
+ */
 export const POSITIONS: Record<Platform, Array<[string, string]>> = {
   facebook: [
     ['feed', 'Feed'],
     ['story', 'Stories'],
     ['facebook_reels', 'Reels'],
-    ['video_feeds', 'Video feeds'],
     ['marketplace', 'Marketplace'],
     ['right_hand_column', 'Right column'],
     ['search', 'Search results'],

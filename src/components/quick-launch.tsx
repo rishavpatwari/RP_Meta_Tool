@@ -105,10 +105,16 @@ export function QuickLaunch(props: {
   const guessGroup = useMemo(() => {
     // Only this brand's own groups, matched on a real name (at least 4 letters), so a shared group
     // called "5" never lands on a folder called "3 Rotis 5 Eggs". No match means Broad.
-    const list = groups.filter(g => g.own && norm(g.name).length >= 4).sort((a, b) => b.name.length - a.name.length);
+    const words = (x: string) => x.toLowerCase().replace(/%/g, ' percent ').replace(/[^a-z0-9]+/g, ' ').trim().split(' ').filter(Boolean);
+    const list = groups
+      .filter(g => g.own)
+      .map(g => ({ id: g.id, w: words(g.name) }))
+      .filter(g => g.w.length >= 2 || (g.w[0]?.length ?? 0) >= 4)
+      .sort((a, b) => b.w.length - a.w.length);
     return (theme: string) => {
-      const t = norm(theme);
-      return list.find(g => t.includes(norm(g.name)))?.id ?? '';
+      const t = new Set(words(theme));
+      // Every word of the group's name must be in the folder name: "15% OFF" fits "15_Percent_OFF".
+      return list.find(g => g.w.every(x => t.has(x)))?.id ?? '';
     };
   }, [groups]);
 

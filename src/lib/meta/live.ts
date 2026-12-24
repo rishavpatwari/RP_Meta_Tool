@@ -158,6 +158,30 @@ export function creativeBody(spec: AdSpec, acct: AccountCtx): J {
   return body;
 }
 
+/**
+ * The Meta interest that really means the word: the same name (ignoring Meta's "(topic)" tag),
+ * or a name that starts with it, never a company or manufacturer page. A loose match like
+ * "Nutrition" → "Vegan nutrition" is left out, so Check can say so instead of targeting the wrong people.
+ */
+export function pickInterest(word: string, list: Array<{ id: string; name: string; path?: string[]; topic?: string; audience_size_lower_bound?: number }>) {
+  const k = word.trim().toLowerCase();
+  const base = (n: string) => n.replace(/\s*\([^)]*\)\s*$/, '').trim().toLowerCase();
+  const corporate = (x: { name: string; path?: string[]; topic?: string }) => /\((manufacturer|company|brand|business|website|magazine|tv show|band|musician|film)\)$/i.test(x.name) || /business and industry/i.test((x.path ?? []).join('>') + (x.topic ?? ''));
+  let best: (typeof list)[number] | null = null;
+  let bestScore = 0;
+  for (const x of list) {
+    const b = base(x.name);
+    let score = b === k ? 10 : b.startsWith(`${k} `) || b.startsWith(k) ? 5 : 0;
+    if (!score || corporate(x)) continue;
+    score += Math.min(1, (x.audience_size_lower_bound ?? 0) / 1e8);
+    if (score > bestScore) {
+      best = x;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
 /** Meta's learning phase: LEARNING, FAIL (= "Learning limited"), SUCCESS (out of learning). */
 export function learningOf(info: J | undefined): 'learning' | 'limited' | 'done' | null {
   const st = String((info as { status?: string } | undefined)?.status ?? '');
@@ -385,10 +409,9 @@ export class LiveProvider implements AdsProvider {
     const out: ResolvedInterest[] = [];
     for (const k of keywords) {
       try {
-        const r = (await this.graph(acct, 'GET', 'search', { type: 'adinterest', q: k, limit: '5' })) as { data?: Array<{ id: string; name: string }> };
-        const list = r.data ?? [];
-        const exact = list.find(x => x.name.toLowerCase() === k.toLowerCase()) ?? list[0];
-        out.push({ keyword: k, id: exact?.id ?? null, name: exact?.name ?? null });
+        const r = (await this.graph(acct, 'GET', 'search', { type: 'adinterest', q: k, limit: '10' })) as { data?: Array<{ id: string; name: string; path?: string[]; topic?: string; audience_size_lower_bound?: number }> };
+        const best = pickInterest(k, r.data ?? []);
+        out.push({ keyword: k, id: best?.id ?? null, name: best?.name ?? null });
       } catch {
         out.push({ keyword: k, id: null, name: null });
       }

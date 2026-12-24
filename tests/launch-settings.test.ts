@@ -100,3 +100,20 @@ describe('automatic ad texts', () => {
     expect(autoCopyHash({ ...(p as object), priceMin: '899' } as never, ['English'])).not.toBe(autoCopyHash(p, ['English']));
   });
 });
+
+describe('Meta interest matching', () => {
+  it('takes the real interest, skips loose and company matches', async () => {
+    const { pickInterest } = await import('../src/lib/meta/live');
+    expect(pickInterest('Nutrition', [{ id: '1', name: 'Vegan nutrition (diets)' }])).toBeNull();
+    expect(pickInterest('Millet', [{ id: '1', name: 'Millet (manufacturer)' }])).toBeNull();
+    expect(pickInterest('Millet', [{ id: '1', name: 'Millet (manufacturer)' }, { id: '2', name: 'Millet (food)' }])?.id).toBe('2');
+    expect(pickInterest('Running', [{ id: '3', name: 'Running (sport)' }])?.id).toBe('3');
+    expect(pickInterest('Whey protein', [{ id: '4', name: 'Whey concentrate' }])).toBeNull();
+    expect(pickInterest('Protein shake', [{ id: '5', name: 'protein shake (nutrition)' }])?.id).toBe('5');
+  });
+  it('drops Facebook video feeds from old launches', async () => {
+    const { normalizeSettings } = await import('../src/lib/launch/settings');
+    const s = normalizeSettings({ adset: { placements: 'manual', platforms: ['facebook'], positions: { facebook: ['feed', 'video_feeds'] } } });
+    expect(s.adset.positions.facebook).toEqual(['feed']);
+  });
+});
