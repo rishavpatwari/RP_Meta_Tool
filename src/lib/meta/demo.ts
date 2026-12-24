@@ -2,10 +2,21 @@ import crypto from 'node:crypto';
 import { and, eq, inArray } from 'drizzle-orm';
 import { db } from '@/db';
 import { demoObjects } from '@/db/schema';
-import { MetaError, type AccessReport, type AdInsight, type AdsetInsight, type DailyRow, type DatePreset, type AccountCtx, type AdsProvider, type AdSetSpec, type AdSpec, type CampaignSpec, type ReportRow, type ResolvedInterest } from './types';
+import { MetaError, type BreakdownKind, type BreakdownRow, type AccessReport, type AdInsight, type AdsetInsight, type DailyRow, type DatePreset, type AccountCtx, type AdsProvider, type AdSetSpec, type AdSpec, type CampaignSpec, type ReportRow, type ResolvedInterest } from './types';
 import { addMetrics, emptyMetrics, listDays, rangeDays, type DateRange, type Level, type Metrics } from '../report/metrics';
 import type { AdPlacement } from '../report/attribution';
 import type { AccountFunds } from '../report/funds';
+
+const DEMO_SLICES: Record<BreakdownKind, string[]> = {
+  age: ['18-24', '25-34', '35-44', '45-54', '55-64', '65+'],
+  gender: ['female', 'male', 'unknown'],
+  age_gender: ['25-34 · female', '25-34 · male', '35-44 · female', '35-44 · male', '45-54 · female', '45-54 · male', '55-64 · female', '55-64 · male'],
+  placement: ['facebook · feed', 'instagram · feed', 'instagram · reels', 'facebook · facebook_reels', 'instagram · story', 'audience_network · classic'],
+  platform: ['facebook', 'instagram', 'audience_network', 'messenger'],
+  region: ['Maharashtra', 'Uttar Pradesh', 'Delhi', 'Karnataka', 'Gujarat', 'West Bengal', 'Tamil Nadu', 'Rajasthan'],
+  device: ['android_smartphone', 'iphone', 'desktop', 'android_tablet', 'ipad'],
+  hour: Array.from({ length: 24 }, (_, h) => String(h).padStart(2, '0'))
+};
 
 const seeded = (seed: string) => crypto.createHash('md5').update(seed).digest().readUInt32BE(0) / 0xffffffff;
 
@@ -86,26 +97,62 @@ export class DemoProvider implements AdsProvider {
         adsetId: opts.level === 'campaign' ? null : adset?.id ?? null,
         adsetName: opts.level === 'campaign' ? null : adset?.name ?? null,
         dailyBudget: opts.level === 'adset' ? Number((o.payload as { dailyBudget?: number }).dailyBudget) || null : null,
-        m: ads.map(a => adM.get(a.id) ?? emptyMetrics()).reduce(addMetrics, emptyMetrics())
+        m: ads.map(a => adM.get(a.id) ?? emptyMetrics()).reduce(addMetrics, emptyMetrics()),
+        createdTime: new Date(o.createdAt.getTime() - Math.floor(seeded(`${o.id}:age`) * 8) * 86400_000).toISOString(),
+        learning: opts.level === 'adset' ? (['learning', 'limited', 'done', 'done'] as const)[Math.floor(seeded(`${o.id}:learn`) * 4)] : null,
+        bid: opts.level === 'adset' ? { strategy: 'LOWEST_COST_WITHOUT_CAP', amount: null, roasFloor: null } : null,
+        thumbnail: null
       });
     }
     return rows;
   }
 
-  async daily(acct: AccountCtx, opts: { range: DateRange; purchaseAction: string | null }): Promise<DailyRow[]> {
+  async daily(acct: AccountCtx, opts: { range: DateRange; purchaseAction: string | null; level?: 'campaign' | 'adset' }): Promise<DailyRow[]> {
     const { objs, byId } = await this.objects(acct);
     const { since, until } = rangeDays(opts.range);
     const out = new Map<string, DailyRow>();
+    const bySet = opts.level === 'adset';
     for (const ad of objs.filter(o => o.kind === 'ad')) {
       const campaignId = byId.get(ad.parentId ?? '')?.parentId ?? '';
+      const adsetId = ad.parentId ?? null;
       for (const d of listDays(since, until)) {
-        const k = `${campaignId}|${d}`;
-        const row = out.get(k) ?? { date: d, campaignId, m: emptyMetrics() };
+        const k = `${bySet ? adsetId : campaignId}|${d}`;
+        const row = out.get(k) ?? { date: d, campaignId, adsetId: bySet ? adsetId : null, m: emptyMetrics() };
         row.m = addMetrics(row.m, demoDay(ad.id, d, ad.createdAt));
         out.set(k, row);
       }
     }
     return [...out.values()].filter(r => r.m.spend > 0);
+  }
+
+  async breakdown(acct: AccountCtx, opts: { range: DateRange; purchaseAction: string | null; kind: BreakdownKind }): Promise<BreakdownRow[]> {
+    const camps = await this.report(acct, { level: 'campaign', range: opts.range, purchaseAction: opts.purchaseAction });
+    const keys = DEMO_SLICES[opts.kind];
+    const out: BreakdownRow[] = [];
+    for (const c of camps) {
+      const w = keys.map(k => 0.3 + seeded(`${c.id}:${opts.kind}:${k}`));
+      const total = w.reduce((a, b) => a + b, 0);
+      keys.forEach((k, i) => {
+        const f = w[i] / total;
+        const m = c.m;
+        out.push({
+          campaignId: c.id,
+          key: k,
+          m: {
+            spend: Math.round(m.spend * f),
+            impressions: Math.round(m.impressions * f),
+            reach: Math.round(m.reach * f),
+            clicks: Math.round(m.clicks * f * (0.8 + 0.4 * seeded(`${k}:ctr`))),
+            purchases: Math.round(m.purchases * f * (0.6 + 0.8 * seeded(`${k}:cv`))),
+            purchaseValue: Math.round(m.purchaseValue * f * (0.6 + 0.8 * seeded(`${k}:cv`))),
+            landingPageViews: Math.round(m.landingPageViews * f),
+            addToCart: Math.round(m.addToCart * f),
+            initiateCheckout: Math.round(m.initiateCheckout * f)
+          }
+        });
+      });
+    }
+    return out;
   }
 
   async placements(acct: AccountCtx): Promise<AdPlacement[]> {

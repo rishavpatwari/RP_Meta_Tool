@@ -78,3 +78,60 @@ button.danger { color: var(--err); }
 .copytext { white-space: pre-wrap; font-size: 14px; }
 .login { max-width: 360px; margin: 80px auto; }
 details summary { cursor: pointer; color: var(--accent); font-size: 14px; }
+
+/* ---- dashboard */
+.kpis { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); margin: 12px 0 16px; }
+.kpi { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; }
+.kpi b { font-size: 22px; line-height: 1.15; }
+.kpi-label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
+.kpi-delta { font-size: 12px; color: var(--muted); }
+.kpi-delta.up { color: #1f7a4a; }
+.kpi-delta.down { color: var(--err); }
+.three { display: grid; gap: 16px; grid-template-columns: repeat(3, 1fr); }
+@media (max-width: 1100px) { .three { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 760px) { .three { grid-template-columns: 1fr; } }
+.panel h3 { margin: 0 0 10px; font-size: 15px; }
+.funnel-row { display: grid; grid-template-columns: 130px 1fr auto; gap: 8px; align-items: center; margin: 5px 0; }
+.funnel-bar { background: #efebe2; border-radius: 4px; height: 14px; }
+.funnel-bar span { display: block; height: 14px; border-radius: 4px; background: linear-gradient(90deg, #2f6f4f, #6aa184); }
+.thumb { border-radius: 6px; object-fit: cover; border: 1px solid var(--line); background: #f2efe8; flex: none; }
+.thumb-empty { display: inline-flex; align-items: center; justify-content: center; color: #b9b3a6; font-size: 18px; }
+.namecell { display: flex; gap: 10px; align-items: flex-start; min-width: 240px; }
+.share-row { display: grid; grid-template-columns: minmax(110px, 26%) 1fr auto; gap: 8px; align-items: center; margin: 5px 0; }
+.share-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.share-track { background: #efebe2; border-radius: 4px; height: 14px; }
+.share-fill { display: block; height: 14px; border-radius: 4px; background: #2f6f4f; }
+.share-fill.warn { background: #c98a2b; }
+.share-fill.bad { background: #b54848; }
+.heat-0 { background: #f6f4ef; color: var(--muted); }
+.heat-good { background: #dcefe3; }
+.heat-ok { background: #eef6e6; }
+.heat-warn { background: #fff0d6; }
+.heat-bad { background: #fbe1e1; }
+td.heat { text-align: center; white-space: nowrap; font-size: 12px; }
+.pill { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; white-space: nowrap; }
+.pill i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; background: #b9b3a6; }
+.pill-on i { background: #2fa36b; }
+.pill-bad i { background: var(--err); }
+.pill-wait i { background: #d49a2a; }
+.badge.learn-on { background: #eef3fb; border-color: #c9d8f0; color: #2a4f8a; }
+.badge.learn-limited { background: var(--warn-soft); border-color: #f0d2a4; color: var(--warn); }
+.gallery { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; display: flex; flex-direction: column; }
+.card .thumb { width: 100%; height: 200px; border: 0; border-radius: 0; }
+.card .thumb-empty { width: 100% !important; height: 200px !important; font-size: 34px; }
+.card-body { padding: 10px 12px; display: grid; gap: 4px; }
+.card-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 10px; font-size: 13px; }
+.card-grid span { color: var(--muted); }
+.alerts { list-style: none; padding: 0; margin: 0; }
+.alerts li { padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+.alerts li:last-child { border-bottom: 0; }
+.subtabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0 12px; }
+.subtabs a { padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); font-size: 13px; color: var(--ink); background: #fff; }
+.subtabs a.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+tr.total td { font-weight: 600; background: #faf9f6; }
+.filters { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
+.filters select, .filters input { width: auto; }
+.dashnav { padding: 0; border: 0; background: none; margin-bottom: 12px; }
+.dashnav a { padding: 8px 10px; }
+.warn-text { color: var(--warn); }

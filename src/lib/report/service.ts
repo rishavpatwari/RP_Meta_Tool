@@ -1,7 +1,7 @@
 import { and, eq, inArray, lt, sql } from 'drizzle-orm';
 import { db } from '@/db';
 import { adAccounts, assets, brandAdAccounts, brands, launches, metaReads } from '@/db/schema';
-import { accountCtx, providerFor, readAllowed, tokenFrom, tokenShapeProblem, type ReportRow } from '@/lib/meta';
+import { accountCtx, providerFor, readAllowed, tokenFrom, tokenShapeProblem, type BreakdownKind, type ReportRow } from '@/lib/meta';
 import { attribute, type BrandKey } from './attribution';
 import { rangeDays, type DateRange, type Level } from './metrics';
 import { stored, type ReadStore } from './stored';
@@ -93,7 +93,7 @@ export type ScopedReport = {
 };
 
 function reportVia(mode: 'demo' | 'live', acct: ReturnType<typeof accountCtx>, level: Level, range: DateRange, purchaseAction: string | null) {
-  return viaStore(mode, `r|${level}|${JSON.stringify(range)}|${purchaseAction ?? ''}`, acct.accountId, () => providerFor(mode).report(acct, { level, range, purchaseAction }));
+  return viaStore(mode, `r2|${level}|${JSON.stringify(range)}|${purchaseAction ?? ''}`, acct.accountId, () => providerFor(mode).report(acct, { level, range, purchaseAction }));
 }
 
 export async function loadRows(brand: Brand, account: Account | null, level: Level, range: DateRange): Promise<ScopedReport> {
@@ -120,11 +120,11 @@ export async function loadRows(brand: Brand, account: Account | null, level: Lev
 }
 
 /** Daily totals for the chart; pass campaignIds to keep only campaigns in scope. */
-export async function loadDaily(brand: Brand, account: Account | null, range: DateRange, campaignIds?: Set<string>) {
+export async function loadDaily(brand: Brand, account: Account | null, range: DateRange, campaignIds?: Set<string>, level: 'campaign' | 'adset' = 'campaign') {
   const mode: 'demo' | 'live' = account && readAllowed(account) ? 'live' : 'demo';
   const acct = accountCtx(brand, account, mode);
   const pa = account?.purchaseAction ?? null;
-  const rows = await viaStore(mode, `d|${JSON.stringify(range)}|${pa ?? ''}`, acct.accountId, () => providerFor(mode).daily(acct, { range, purchaseAction: pa }));
+  const rows = await viaStore(mode, `d2|${level}|${JSON.stringify(range)}|${pa ?? ''}`, acct.accountId, () => providerFor(mode).daily(acct, { range, purchaseAction: pa, level }));
   const { since, until } = rangeDays(range);
   return { rows: campaignIds ? rows.filter(r => campaignIds.has(r.campaignId)) : rows, since, until };
 }
@@ -147,4 +147,31 @@ export async function checkAccountAccess(brand: Brand, account: Account) {
     report.problems.push('Meta could not match this token to a working app. Usually the saved value is not the system user token, the app it was made for was deleted or restricted, or the service still uses an older secret version.');
   }
   return report;
+}
+
+/** Numbers split by age, gender, placement, region, device or hour, for the campaigns in scope. */
+export async function loadBreakdown(brand: Brand, account: Account | null, range: DateRange, kind: BreakdownKind) {
+  const mode: 'demo' | 'live' = account && readAllowed(account) ? 'live' : 'demo';
+  const acct = accountCtx(brand, account, mode);
+  const pa = account?.purchaseAction ?? null;
+  return viaStore(mode, `b|${kind}|${JSON.stringify(range)}|${pa ?? ''}`, acct.accountId, () => providerFor(mode).breakdown(acct, { range, purchaseAction: pa, kind }));
+}
+
+/** Our own picture for each ad this tool built (a fallback when Meta sends no thumbnail). */
+export async function ownThumbnails(account: Account | null, brandIds: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  const rows = await db
+    .select({ map: launches.map, brandId: launches.brandId })
+    .from(launches)
+    .where(account ? and(eq(launches.adAccountId, account.id), eq(launches.mode, 'live')) : eq(launches.mode, 'demo'));
+  const pairs: Array<{ adId: string; sha16: string; brandId: string }> = [];
+  for (const r of rows) for (const [key, adId] of Object.entries(r.map.ads ?? {})) pairs.push({ adId, sha16: key.split('#')[1] ?? '', brandId: r.brandId });
+  if (!pairs.length || !brandIds.length) return out;
+  const imgs = await db.select({ sha: assets.sha256, key: assets.storageKey, brandId: assets.brandId }).from(assets).where(inArray(assets.brandId, brandIds));
+  const bySha = new Map(imgs.map(i => [`${i.brandId}:${i.sha.slice(0, 16)}`, i.key]));
+  for (const p of pairs) {
+    const k = bySha.get(`${p.brandId}:${p.sha16}`);
+    if (k) out.set(p.adId, `/api/files/${k}`);
+  }
+  return out;
 }

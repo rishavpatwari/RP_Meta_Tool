@@ -11,6 +11,7 @@ type Props = {
   range: string;
   since: string;
   until: string;
+  breakdown?: string;
   /** how old the saved numbers on screen are, in words */
   age: string;
   /** true when the saved numbers are old (or missing): refresh by itself once */
@@ -36,7 +37,7 @@ export function RefreshBar(p: Props) {
     setBusy(true);
     setError(null);
     try {
-      const r = await refreshDashboardAction({ brand: p.brand, account: p.account, view: p.view, range: p.range, since: p.since, until: p.until });
+      const r = await refreshDashboardAction({ brand: p.brand, account: p.account, view: p.view, range: p.range, since: p.since, until: p.until, breakdown: p.breakdown ?? '' });
       if (!r.ok && r.error) setError(r.error);
       startTransition(() => router.refresh());
     } catch (e) {
@@ -46,7 +47,7 @@ export function RefreshBar(p: Props) {
     }
   };
 
-  const key = `${p.account}|${p.view}|${p.range}|${p.since}|${p.until}`;
+  const key = `${p.account}|${p.view}|${p.range}|${p.since}|${p.until}|${p.breakdown ?? ''}`;
   useEffect(() => {
     if (p.stale && auto.current !== key) {
       auto.current = key;

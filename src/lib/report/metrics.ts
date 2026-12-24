@@ -31,6 +31,8 @@ export type Metrics = {
   landingPageViews: number;
   addToCart: number;
   initiateCheckout: number;
+  /** Meta's own pixel purchases, kept apart when the account counts a custom "real order" column as purchases */
+  metaPurchases?: number;
 };
 
 export const emptyMetrics = (): Metrics => ({ spend: 0, impressions: 0, reach: 0, clicks: 0, purchases: 0, purchaseValue: 0, landingPageViews: 0, addToCart: 0, initiateCheckout: 0 });
@@ -46,13 +48,14 @@ export function addMetrics(a: Metrics, b: Metrics): Metrics {
     purchaseValue: a.purchaseValue + b.purchaseValue,
     landingPageViews: a.landingPageViews + b.landingPageViews,
     addToCart: a.addToCart + b.addToCart,
-    initiateCheckout: a.initiateCheckout + b.initiateCheckout
+    initiateCheckout: a.initiateCheckout + b.initiateCheckout,
+    metaPurchases: (a.metaPurchases ?? a.purchases) + (b.metaPurchases ?? b.purchases)
   };
 }
 
 export const sumMetrics = (list: Metrics[]) => list.reduce(addMetrics, emptyMetrics());
 
-export type Derived = { ctr: number | null; cpc: number | null; cpm: number | null; cpp: number | null; roas: number | null; frequency: number | null };
+export type Derived = { ctr: number | null; cpc: number | null; cpm: number | null; cpp: number | null; roas: number | null; frequency: number | null; cvr: number | null; cplpv: number | null; aov: number | null };
 
 export function derived(m: Metrics): Derived {
   const div = (a: number, b: number, k = 1) => (b > 0 ? Math.round((a / b) * k * 100) / 100 : null);
@@ -62,7 +65,10 @@ export function derived(m: Metrics): Derived {
     cpm: div(m.spend, m.impressions, 1000),
     cpp: div(m.spend, m.purchases),
     roas: div(m.purchaseValue, m.spend),
-    frequency: div(m.impressions, m.reach)
+    frequency: div(m.impressions, m.reach),
+    cvr: div(m.purchases, m.clicks, 100),
+    cplpv: div(m.spend, m.landingPageViews),
+    aov: div(m.purchaseValue, m.purchases)
   };
 }
 
@@ -98,7 +104,8 @@ export function metricsFromInsight(r: Record<string, unknown>, purchaseAction: s
     purchaseValue: firstAction(values, purchaseTypes),
     landingPageViews: firstAction(actions, LPV),
     addToCart: firstAction(actions, ATC),
-    initiateCheckout: firstAction(actions, IC)
+    initiateCheckout: firstAction(actions, IC),
+    metaPurchases: firstAction(actions, PURCHASE)
   };
 }
 
@@ -152,4 +159,28 @@ export function parseRange(range?: string, since?: string, until?: string): Date
 export function rangeLabel(range: DateRange): string {
   if ('since' in range) return `${range.since} to ${range.until}`;
   return PRESETS.find(([k]) => k === range.preset)?.[1] ?? range.preset;
+}
+
+/** The same number of days just before the range, to compare with. */
+export function previousRange(range: DateRange, now = new Date()): { since: string; until: string } {
+  const { since, until } = rangeDays(range, now);
+  const n = listDays(since, until).length;
+  const prevUntil = addDays(since, -1);
+  return { since: addDays(prevUntil, -(n - 1)), until: prevUntil };
+}
+
+/** Percent change from b to a, or null when there is nothing to compare. */
+export function change(a: number | null, b: number | null): number | null {
+  if (a === null || b === null || b === 0) return null;
+  return Math.round(((a - b) / Math.abs(b)) * 1000) / 10;
+}
+
+/** Whole days between an ISO time and now (India time days). */
+export function ageDays(created: string | null | undefined, now = new Date()): number | null {
+  if (!created) return null;
+  const t = Date.parse(created);
+  if (!Number.isFinite(t)) return null;
+  const a = day(new Date(t));
+  const b = day(now);
+  return Math.max(0, Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400_000));
 }

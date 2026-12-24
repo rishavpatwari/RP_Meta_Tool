@@ -95,10 +95,33 @@ export type ReportRow = {
   /** rupees per day; ad sets (or campaigns with a campaign budget) only */
   dailyBudget: number | null;
   m: Metrics;
+  /** when the object was made in Meta (ISO), if known */
+  createdTime?: string | null;
+  /** ad sets: Meta's learning phase */
+  learning?: 'learning' | 'limited' | 'done' | null;
+  /** ad sets: bid strategy, bid cap in rupees, or minimum ROAS goal */
+  bid?: { strategy: string | null; amount: number | null; roasFloor: number | null } | null;
+  /** ads: small picture of the creative */
+  thumbnail?: string | null;
 };
 
-/** One campaign's numbers on one day (India time). */
-export type DailyRow = { date: string; campaignId: string; m: Metrics };
+/** One campaign's (or ad set's) numbers on one day (India time). */
+export type DailyRow = { date: string; campaignId: string; adsetId?: string | null; m: Metrics };
+
+export const BREAKDOWNS = [
+  ['age', 'Age'],
+  ['gender', 'Gender'],
+  ['age_gender', 'Age and gender'],
+  ['placement', 'Placement'],
+  ['platform', 'Facebook or Instagram'],
+  ['region', 'State / region'],
+  ['device', 'Device'],
+  ['hour', 'Hour of day']
+] as const;
+export type BreakdownKind = (typeof BREAKDOWNS)[number][0];
+
+/** One campaign's numbers for one slice (an age group, a placement, a state, an hour). */
+export type BreakdownRow = { campaignId: string; key: string; m: Metrics };
 
 export type AccessReport = {
   ok: boolean;
@@ -120,7 +143,9 @@ export interface AdsProvider {
   /** Read-only: campaigns, ad sets or ads with their numbers (rows with no spend included when the object exists). */
   report(acct: AccountCtx, opts: { level: Level; range: DateRange; purchaseAction: string | null }): Promise<ReportRow[]>;
   /** Read-only: each campaign's numbers per day, for the charts. */
-  daily(acct: AccountCtx, opts: { range: DateRange; purchaseAction: string | null }): Promise<DailyRow[]>;
+  daily(acct: AccountCtx, opts: { range: DateRange; purchaseAction: string | null; level?: 'campaign' | 'adset' }): Promise<DailyRow[]>;
+  /** Read-only: numbers split by age, gender, placement, region, device or hour, per campaign. */
+  breakdown(acct: AccountCtx, opts: { range: DateRange; purchaseAction: string | null; kind: BreakdownKind }): Promise<BreakdownRow[]>;
   /** Read-only: the Facebook Page and Instagram account each ad runs from, to tell brands apart in a shared account. */
   placements(acct: AccountCtx): Promise<AdPlacement[]>;
   /** Read-only: balance, amount due and spending limit. */

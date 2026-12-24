@@ -1,4 +1,4 @@
-import { MetaError, type AccessReport, type AdInsight, type AdsetInsight, type DailyRow, type DatePreset, type AccountCtx, type AdsProvider, type AdSetSpec, type AdSpec, type CampaignSpec, type GeoSpec, type ReportRow, type ResolvedInterest } from './types';
+import { MetaError, type BreakdownKind, type BreakdownRow, type AccessReport, type AdInsight, type AdsetInsight, type DailyRow, type DatePreset, type AccountCtx, type AdsProvider, type AdSetSpec, type AdSpec, type CampaignSpec, type GeoSpec, type ReportRow, type ResolvedInterest } from './types';
 import { refreshing } from '@/lib/report/stored';
 import { metricsFromInsight, type DateRange, type Level } from '../report/metrics';
 import type { AdPlacement } from '../report/attribution';
@@ -94,6 +94,38 @@ export function creativeBody(spec: AdSpec, acct: AccountCtx): J {
   return body;
 }
 
+/** Meta's learning phase: LEARNING, FAIL (= "Learning limited"), SUCCESS (out of learning). */
+export function learningOf(info: J | undefined): 'learning' | 'limited' | 'done' | null {
+  const st = String((info as { status?: string } | undefined)?.status ?? '');
+  return st === 'LEARNING' ? 'learning' : st === 'FAIL' ? 'limited' : st === 'SUCCESS' ? 'done' : null;
+}
+
+function bidOf(o: J | undefined): { strategy: string | null; amount: number | null; roasFloor: number | null } | null {
+  if (!o) return null;
+  const c = (o.bid_constraints ?? {}) as { roas_average_floor?: number | string };
+  const strategy = o.bid_strategy ? String(o.bid_strategy) : null;
+  const amount = o.bid_amount ? Number(o.bid_amount) / 100 : null;
+  const roasFloor = c.roas_average_floor ? Number(c.roas_average_floor) / 10000 : null;
+  return strategy || amount || roasFloor ? { strategy, amount, roasFloor } : null;
+}
+
+function thumbOf(o: J | undefined): string | null {
+  const c = (o?.creative ?? {}) as { thumbnail_url?: string; image_url?: string };
+  const u = c.thumbnail_url ?? c.image_url ?? null;
+  return u && /^https:\/\//.test(u) ? u : null;
+}
+
+const BREAKDOWN_FIELDS: Record<BreakdownKind, { breakdowns: string; key: (r: J) => string }> = {
+  age: { breakdowns: 'age', key: r => String(r.age ?? 'unknown') },
+  gender: { breakdowns: 'gender', key: r => String(r.gender ?? 'unknown') },
+  age_gender: { breakdowns: 'age,gender', key: r => `${r.age ?? '?'} · ${r.gender ?? '?'}` },
+  placement: { breakdowns: 'publisher_platform,platform_position', key: r => `${r.publisher_platform ?? '?'} · ${r.platform_position ?? '?'}` },
+  platform: { breakdowns: 'publisher_platform', key: r => String(r.publisher_platform ?? 'unknown') },
+  region: { breakdowns: 'region', key: r => String(r.region ?? 'unknown') },
+  device: { breakdowns: 'impression_device', key: r => String(r.impression_device ?? 'unknown') },
+  hour: { breakdowns: 'hourly_stats_aggregated_by_advertiser_time_zone', key: r => String(r.hourly_stats_aggregated_by_advertiser_time_zone ?? '').slice(0, 2) || '??' }
+};
+
 /**
  * The real Meta Marketing API. Every object is created PAUSED.
  * The token goes in the Authorization header, never in a URL or a log.
@@ -179,16 +211,22 @@ export class LiveProvider implements AdsProvider {
       const edge = opts.level === 'campaign' ? 'campaigns' : opts.level === 'adset' ? 'adsets' : 'ads';
       const objFields =
         opts.level === 'campaign'
-          ? 'id,name,effective_status,daily_budget'
+          ? 'id,name,effective_status,daily_budget,created_time,bid_strategy'
           : opts.level === 'adset'
-            ? 'id,name,effective_status,daily_budget,campaign{id,name}'
-            : 'id,name,effective_status,adset{id,name},campaign{id,name}';
-      const [objs, rows] = await Promise.all([
+            ? 'id,name,effective_status,daily_budget,created_time,bid_strategy,bid_amount,bid_constraints,learning_stage_info{status},campaign{id,name}'
+            : 'id,name,effective_status,created_time,creative{thumbnail_url,image_url},adset{id,name},campaign{id,name}';
+      const listObjs = (fields: string) =>
         this.all(acct, `act_${acct.accountId}/${edge}`, {
-          fields: objFields,
+          fields,
           filtering: [{ field: 'effective_status', operator: 'IN', value: ['ACTIVE', 'PAUSED', 'CAMPAIGN_PAUSED', 'ADSET_PAUSED', 'IN_PROCESS', 'WITH_ISSUES', 'PENDING_REVIEW', 'DISAPPROVED'] }],
           limit: '500'
-        }, 20),
+        }, 20);
+      const [objs, rows] = await Promise.all([
+        // Some accounts refuse the learning-phase field; ask again without it rather than show nothing.
+        listObjs(objFields).catch(e => {
+          if (opts.level !== 'adset') throw e;
+          return listObjs(objFields.replace(',learning_stage_info{status}', ''));
+        }),
         this.all(acct, `act_${acct.accountId}/insights`, { level: opts.level, fields: INSIGHT_FIELDS, limit: '500', ...rangeParams(opts.range) }, 20)
       ]);
       const idKey = opts.level === 'campaign' ? 'campaign_id' : opts.level === 'adset' ? 'adset_id' : 'ad_id';
@@ -209,7 +247,11 @@ export class LiveProvider implements AdsProvider {
           adsetId: opts.level === 'campaign' ? null : String(opts.level === 'adset' ? id : adset?.id ?? r?.adset_id ?? ''),
           adsetName: opts.level === 'campaign' ? null : String(opts.level === 'adset' ? o?.name ?? r?.adset_name ?? '' : adset?.name ?? r?.adset_name ?? ''),
           dailyBudget: o?.daily_budget ? Number(o.daily_budget) / 100 : null,
-          m: r ? metricsFromInsight(r, opts.purchaseAction) : metricsFromInsight({}, null)
+          m: r ? metricsFromInsight(r, opts.purchaseAction) : metricsFromInsight({}, null),
+          createdTime: o?.created_time ? String(o.created_time) : null,
+          learning: opts.level === 'adset' ? learningOf(o?.learning_stage_info as J | undefined) : null,
+          bid: opts.level === 'campaign' ? null : bidOf(o),
+          thumbnail: opts.level === 'ad' ? thumbOf(o) : null
         });
       };
       for (const o of objs) push(String(o.id), o, byId.get(String(o.id)));
@@ -219,16 +261,31 @@ export class LiveProvider implements AdsProvider {
     });
   }
 
-  async daily(acct: AccountCtx, opts: { range: DateRange; purchaseAction: string | null }): Promise<DailyRow[]> {
-    const key = `d:${acct.accountId}:${JSON.stringify(opts.range)}:${opts.purchaseAction ?? ''}`;
+  async daily(acct: AccountCtx, opts: { range: DateRange; purchaseAction: string | null; level?: 'campaign' | 'adset' }): Promise<DailyRow[]> {
+    const level = opts.level ?? 'campaign';
+    const key = `d:${acct.accountId}:${level}:${JSON.stringify(opts.range)}:${opts.purchaseAction ?? ''}`;
     return cached(key, async () => {
       const rows = await this.all(
         acct,
         `act_${acct.accountId}/insights`,
-        { level: 'campaign', time_increment: '1', fields: `campaign_id,date_start,spend,impressions,reach,inline_link_clicks,actions,action_values`, limit: '500', ...rangeParams(opts.range) },
-        40
+        { level, time_increment: '1', fields: `campaign_id,${level === 'adset' ? 'adset_id,' : ''}date_start,spend,impressions,reach,inline_link_clicks,actions,action_values`, limit: '500', ...rangeParams(opts.range) },
+        60
       );
-      return rows.map(r => ({ date: String(r.date_start), campaignId: String(r.campaign_id), m: metricsFromInsight(r, opts.purchaseAction) }));
+      return rows.map(r => ({ date: String(r.date_start), campaignId: String(r.campaign_id), adsetId: r.adset_id ? String(r.adset_id) : null, m: metricsFromInsight(r, opts.purchaseAction) }));
+    });
+  }
+
+  async breakdown(acct: AccountCtx, opts: { range: DateRange; purchaseAction: string | null; kind: BreakdownKind }): Promise<BreakdownRow[]> {
+    const key = `b:${acct.accountId}:${opts.kind}:${JSON.stringify(opts.range)}:${opts.purchaseAction ?? ''}`;
+    return cached(key, async () => {
+      const spec = BREAKDOWN_FIELDS[opts.kind];
+      const rows = await this.all(
+        acct,
+        `act_${acct.accountId}/insights`,
+        { level: 'campaign', breakdowns: spec.breakdowns, fields: 'campaign_id,spend,impressions,reach,inline_link_clicks,actions,action_values', limit: '500', ...rangeParams(opts.range) },
+        60
+      );
+      return rows.map(r => ({ campaignId: String(r.campaign_id), key: spec.key(r), m: metricsFromInsight(r, opts.purchaseAction) }));
     });
   }
 
