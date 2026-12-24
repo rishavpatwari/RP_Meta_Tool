@@ -4,7 +4,7 @@ import { adAccounts, assets, brands, copyVariants, interestGroups, launches, pro
 import { getStorage } from '../storage';
 import { accountCtx, providerFor, type AdsProvider, type AccountCtx } from '../meta';
 import { planLaunch, type LaunchPlan, type PlanContext } from './plan';
-import { enhancementDiff } from './settings';
+import { cleanItems, enhancementDiff, type TargetItem } from './settings';
 
 type Brand = typeof brands.$inferSelect;
 type Launch = typeof launches.$inferSelect;
@@ -25,7 +25,7 @@ export async function loadPlanContext(brand: Brand, map?: LaunchMap): Promise<Pl
       .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
       .map(a => ({ id: a.id, productId: a.productId, language: a.language, kind: a.kind, aspect: a.aspect, sha256: a.sha256, title: a.title, storageKey: a.storageKey, route: a.route })),
     copies: copies.map(c => ({ id: c.id, productId: c.productId, language: c.language, primaryText: c.primaryText, headline: c.headline, description: c.description, cta: c.cta })),
-    interestGroups: new Map(groups.map(g => [g.id, { id: g.id, name: g.name, keywords: g.keywords }])),
+    interestGroups: new Map(groups.map(g => [g.id, { id: g.id, name: g.name, keywords: g.keywords, items: cleanItems(g.items) }])),
     map
   };
 }
@@ -49,6 +49,12 @@ async function appendLog(id: string, lines: LogLine[]) {
   const [cur] = await db.select({ log: launches.log }).from(launches).where(eq(launches.id, id)).limit(1);
   const next = [...(cur?.log ?? []), ...lines].slice(-300);
   await db.update(launches).set({ log: next, updatedAt: new Date() }).where(eq(launches.id, id));
+}
+
+/** "Narrow further": words searched in Meta plus the exact items picked in the targeting picker. */
+async function narrowFor(provider: AdsProvider, acct: AccountCtx, plan: LaunchPlan, log: LogLine[]): Promise<TargetItem[]> {
+  const words = await resolveInterestsFor(provider, acct, plan.settings.adset.narrowInterests, log);
+  return [...words.map(w => ({ ...w, type: 'interests' as const })), ...plan.settings.adset.narrowItems];
 }
 
 async function resolveInterestsFor(provider: AdsProvider, acct: AccountCtx, keywords: string[], log: LogLine[]) {
@@ -85,14 +91,15 @@ export async function validateLaunch(brand: Brand, launch: Launch) {
     }
     for (const r of plan.rows) {
       try {
-        const interests = await resolveInterestsFor(provider, acct, r.interestGroup?.keywords ?? [], log);
-        const narrow = await resolveInterestsFor(provider, acct, plan.settings.adset.narrowInterests, log);
+        const interests = await resolveInterestsFor(provider, acct, r.interestGroup?.items?.length ? [] : r.interestGroup?.keywords ?? [], log);
+        const narrow = await narrowFor(provider, acct, plan, log);
+        const items = r.interestGroup?.items ?? [];
         // An existing campaign id is needed to check an ad set; before the campaign exists, the demo id stands in.
         const campaignId = launch.map.campaignId ?? (launch.mode === 'demo' ? 'demo_check' : '');
         if (campaignId) {
           await provider.createAdSet(
             acct,
-            { name: r.name, campaignId, dailyBudget: r.input.dailyBudget, geo: r.geo, ageMin: r.input.ageMin, ageMax: r.input.ageMax, gender: r.input.gender, interests, narrow, settings: plan.settings },
+            { name: r.name, campaignId, dailyBudget: r.input.dailyBudget, geo: r.geo, ageMin: r.input.ageMin, ageMax: r.input.ageMax, gender: r.input.gender, interests, items, narrow, settings: plan.settings },
             { validateOnly: true }
           );
           log.push(line('info', `Ad set "${r.name}": Meta check passed`));
@@ -158,10 +165,11 @@ export async function buildLaunch(brand: Brand, launchId: string) {
     for (const r of plan.rows) {
       try {
         if (!map.adsets[r.key]) {
-          const interests = await resolveInterestsFor(provider, acct, r.interestGroup?.keywords ?? [], log);
-          const narrow = await resolveInterestsFor(provider, acct, plan.settings.adset.narrowInterests, log);
+          const interests = await resolveInterestsFor(provider, acct, r.interestGroup?.items?.length ? [] : r.interestGroup?.keywords ?? [], log);
+          const narrow = await narrowFor(provider, acct, plan, log);
           map.adsets[r.key] = await provider.createAdSet(acct, {
             narrow,
+            items: r.interestGroup?.items ?? [],
             settings: plan.settings,
             name: r.name,
             campaignId: map.campaignId!,

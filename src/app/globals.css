@@ -242,3 +242,21 @@ td.heat { text-align: center; white-space: nowrap; font-size: 11px; }
 .ql-text { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font-size: 12px; display: grid; gap: 4px; }
 .ql-text.flagged { border-color: var(--warn-line); background: var(--warn-soft); }
 .ql-text-body { white-space: pre-wrap; }
+.tp-overlay { position: fixed; inset: 0; background: rgba(15, 23, 42, .45); z-index: 60; display: flex; justify-content: center; align-items: flex-start; padding: 40px 16px; overflow-y: auto; }
+.tp-modal { width: 100%; max-width: 820px; background: #fff; border-radius: 16px; border: 1px solid var(--line); box-shadow: 0 24px 60px rgba(15, 23, 42, .25); padding: 14px 18px; display: flex; flex-direction: column; }
+.tp-modal header, .tp-modal footer { display: flex; align-items: center; gap: 8px; }
+.tp-modal footer { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 10px; }
+.tp-picked { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 10px; padding: 10px; border-radius: 12px; background: #f8fafc; border: 1px solid var(--line); }
+.tp-list { max-height: 50vh; overflow: auto; margin-top: 8px; border: 1px solid var(--line); border-radius: 12px; }
+.tp-row { display: grid; grid-template-columns: 22px 1fr auto 60px; gap: 10px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--line-2); margin: 0; text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--ink); font-size: 12px; cursor: pointer; }
+.tp-row:hover { background: #f8fafc; }
+.tp-row.on { background: var(--accent-soft); }
+.tp-name { display: flex; flex-direction: column; }
+.tp-name small { color: var(--muted); font-size: 11px; }
+.tp-size { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.tp-type { font-size: 10px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: #f1f5f9; color: #475569; white-space: nowrap; }
+.tp-type.t-behaviors { background: #fef3c7; color: #92400e; }
+.tp-type.t-interests { background: var(--accent-soft); color: var(--accent-2); }
+.tp-type.t-family_statuses, .tp-type.t-life_events, .tp-type.t-industries, .tp-type.t-income, .tp-type.t-education_statuses, .tp-type.t-work_positions, .tp-type.t-work_employers { background: #ecfdf5; color: #047857; }
+.tp-cat-head { width: 100%; display: flex; gap: 8px; align-items: center; border: 0; border-radius: 0; border-bottom: 1px solid var(--line-2); background: #fff; padding: 9px 12px; }
+.tp-cat-head i { margin-left: auto; font-style: normal; color: var(--accent); }

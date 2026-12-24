@@ -1,4 +1,4 @@
-import type { LaunchSettings } from '@/lib/launch/settings';
+import type { LaunchSettings, TargetItem } from '@/lib/launch/settings';
 import type { DateRange, Level, Metrics } from '../report/metrics';
 import type { AdPlacement } from '../report/attribution';
 import type { AccountFunds } from '../report/funds';
@@ -40,8 +40,10 @@ export type AdSetSpec = {
   gender: 'all' | 'male' | 'female';
   /** Interest ids from resolveInterests */
   interests: Array<{ id: string; name: string }>;
+  /** Exact behaviours, demographics or interests picked in the targeting picker (same OR group as interests) */
+  items?: TargetItem[];
   /** "Narrow further": people must also match one of these */
-  narrow?: Array<{ id: string; name: string }>;
+  narrow?: TargetItem[];
   settings?: LaunchSettings;
 };
 
@@ -155,6 +157,12 @@ export interface AdsProvider {
   reachEstimate(acct: AccountCtx, spec: AdSetSpec): Promise<{ lower: number; upper: number } | null>;
   /** Read-only: Meta interests matching a word. */
   searchInterests(acct: AccountCtx, q: string): Promise<Array<{ id: string; name: string; size: number | null; path: string }>>;
+  /** Read-only: Meta's detailed targeting (interests, behaviours, demographics) matching a word. */
+  targetingSearch(acct: AccountCtx, q: string): Promise<TargetItem[]>;
+  /** Read-only: Meta's detailed targeting tree, for browsing by category. */
+  targetingBrowse(acct: AccountCtx): Promise<TargetItem[]>;
+  /** Read-only: interests Meta suggests next to the ones picked. */
+  targetingSuggestions(acct: AccountCtx, names: string[]): Promise<TargetItem[]>;
   /** Read-only: campaigns, ad sets or ads with their numbers (rows with no spend included when the object exists). */
   report(acct: AccountCtx, opts: { level: Level; range: DateRange; purchaseAction: string | null }): Promise<ReportRow[]>;
   /** Read-only: each campaign's numbers per day, for the charts. */

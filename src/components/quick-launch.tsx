@@ -1,19 +1,20 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { launchTextsAction, quickLaunchAction, saveLaunchDefaultsAction } from '@/app/quick-launch-actions';
+import { launchTextsAction, quickLaunchAction, saveLaunchDefaultsAction, saveTargetGroupAction } from '@/app/quick-launch-actions';
 import type { AutoCopy } from '@/lib/services/auto-copy';
 import { LaunchSettingsForm, InterestSearch } from '@/components/launch-settings';
-import type { LaunchSettings } from '@/lib/launch/settings';
+import { TargetingPicker } from '@/components/targeting-picker';
+import { TARGET_TYPE_LABEL, type LaunchSettings, type TargetItem } from '@/lib/launch/settings';
 import type { QuickLaunchResult } from '@/lib/launch/quick';
 
 type Product = { id: string; title: string; image: string | null; hasLink: boolean };
 type Copy = { id: string; productId: string | null; language: string; headline: string; primaryText: string };
-type Group = { id: string; name: string; keywords: string[]; own: boolean };
+type Group = { id: string; name: string; keywords: string[]; own: boolean; items?: TargetItem[] };
 type Account = { id: string; name: string; live: boolean };
 
 type Img = { file: File; url: string; done: boolean; error?: string };
-type Row = { route: string; theme: string; images: Img[]; groupId: string; interests: string; budget: string; skip: boolean; reach?: string };
+type Row = { route: string; theme: string; images: Img[]; groupId: string; interests: string; budget: string; skip: boolean; reach?: string; items?: TargetItem[] };
 
 const IMG = /\.(jpe?g|png|webp)$/i;
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '');
@@ -47,7 +48,9 @@ export function QuickLaunch(props: {
   defaults: LaunchSettings;
   isAdmin: boolean;
 }) {
-  const { brand, products, copies, groups, accounts, languages, states } = props;
+  const { brand, products, copies, accounts, languages, states } = props;
+  const [groups, setGroups] = useState(props.groups);
+  const [picking, setPicking] = useState<number | null>(null);
   const [productId, setProductId] = useState(products[0]?.id ?? '');
   const [language, setLanguage] = useState(languages[0] ?? 'English');
   const [campaignName, setCampaignName] = useState('');
@@ -205,7 +208,8 @@ export function QuickLaunch(props: {
           ageMin: Number(ageMin),
           ageMax: Number(ageMax),
           gender,
-          interestGroupId: r.groupId && r.groupId !== '__custom' ? r.groupId : '',
+          interestGroupId: r.groupId && r.groupId !== '__custom' && r.groupId !== '__picked' ? r.groupId : '',
+          items: r.groupId === '__picked' ? r.items ?? [] : undefined,
           interests: r.groupId === '__custom' ? r.interests : ''
         })
       }).then(x => x.json()).catch(() => ({ error: 'failed' }));
@@ -246,7 +250,7 @@ export function QuickLaunch(props: {
       confirmLive,
       launchId: prevLaunch,
       settings: cbo ? { ...settings, campaign: { ...settings.campaign, campaignBudget: totalNum } } : settings,
-      rows: rows.map(r => ({ route: r.route, budget: Number(r.budget) || undefined, interestGroupId: r.groupId, interests: r.interests, skip: r.skip }))
+      rows: rows.map(r => ({ route: r.route, budget: Number(r.budget) || undefined, interestGroupId: r.groupId, interests: r.interests, items: r.groupId === '__picked' ? r.items ?? [] : undefined, skip: r.skip }))
     }).catch(e => ({ ok: false, message: (e as Error).message }) as QuickLaunchResult);
     setBusy('');
     setResult(r);
@@ -437,12 +441,16 @@ export function QuickLaunch(props: {
                             {groups.filter(x => !x.own).map(x => <option key={x.id} value={x.id}>{x.name}</option>)}
                           </optgroup>
                           <option value="__custom">Type my own…</option>
+                          {r.groupId === '__picked' && <option value="__picked">Picked in detailed targeting ({r.items?.length ?? 0})</option>}
                         </select>
+                        <button type="button" className="small" style={{ marginTop: 4 }} onClick={() => setPicking(i)}>Detailed targeting…</button>
                         {r.groupId === '__custom' ? (
                           <>
                             <input value={r.interests} onChange={e => update(i, { interests: e.target.value })} placeholder="Gym, Physical fitness, Protein" />
                             <InterestSearch brand={brand} accountId={accountId} onPick={n => update(i, { interests: [r.interests, n].filter(Boolean).join(', ') })} />
                           </>
+                        ) : r.groupId === '__picked' ? (
+                          <div className="small muted">{(r.items ?? []).map(x => `${x.name} (${TARGET_TYPE_LABEL[x.type]})`).join(', ') || 'Broad'}</div>
                         ) : (
                           <div className="small muted">{g ? g.keywords.join(', ') || 'Broad' : 'Broad'}</div>
                         )}
@@ -473,6 +481,30 @@ export function QuickLaunch(props: {
           {result.launchId && <p className="small"><a href={`/b/${brand}/launch/${result.launchId}`}>Open this launch</a></p>}
         </div>
       )}
+
+      {picking !== null && rows[picking] && (() => {
+        const r = rows[picking];
+        const g = groups.find(x => x.id === r.groupId);
+        return (
+          <TargetingPicker
+            brand={brand}
+            accountId={accountId}
+            title={`Detailed targeting: ${r.theme}`}
+            initial={r.groupId === '__picked' ? r.items ?? [] : (g as { items?: TargetItem[] } | undefined)?.items ?? []}
+            defaultGroupName={r.theme}
+            onClose={() => setPicking(null)}
+            onDone={items => {
+              update(picking, { items, groupId: items.length ? '__picked' : '' });
+              setPicking(null);
+            }}
+            onSaveGroup={async (name, items) => {
+              const res = await saveTargetGroupAction(brand, name, items);
+              if (res.group) setGroups(gs => [...gs.filter(x => x.id !== res.group!.id), { ...res.group!, items } ]);
+              return res.message;
+            }}
+          />
+        );
+      })()}
 
       <div className="ql-actions">
         {live && (

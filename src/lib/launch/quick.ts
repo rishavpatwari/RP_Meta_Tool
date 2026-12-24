@@ -7,7 +7,7 @@ import { liveAllowed } from '@/lib/meta';
 import { canTransition } from '@/lib/status';
 import { audit } from '@/lib/audit';
 import { buildLaunch, planFor, validateLaunch } from '@/lib/launch/run';
-import { normalizeSettings } from '@/lib/launch/settings';
+import { cleanItems, normalizeSettings } from '@/lib/launch/settings';
 
 const Payload = z.object({
   brand: z.string(),
@@ -36,6 +36,7 @@ const Payload = z.object({
         budget: z.number().min(0).optional(),
         interestGroupId: z.string().optional().default(''),
         interests: z.string().max(1000).optional().default(''),
+        items: z.unknown().optional(),
         skip: z.boolean().optional().default(false)
       })
     )
@@ -124,6 +125,25 @@ export async function runQuickLaunch(
   const groupIds = new Set(groups.map(g => g.id));
   const resolvedGroup: string[] = [];
   for (const r of rows) {
+    if (r.interestGroupId === '__picked') {
+      // Exact Meta targeting from the picker becomes this theme's own group.
+      const items = cleanItems(r.items);
+      if (!items.length) {
+        resolvedGroup.push('');
+        continue;
+      }
+      const name = themeName(r.route);
+      const own = groups.find(g => g.brandId === brand.id && g.name.toLowerCase() === name.toLowerCase());
+      if (own) {
+        await db.update(interestGroups).set({ items, keywords: items.map(i => i.name), active: true }).where(eq(interestGroups.id, own.id));
+        resolvedGroup.push(own.id);
+      } else {
+        const [g] = await db.insert(interestGroups).values({ brandId: brand.id, name, items, keywords: items.map(i => i.name), source: 'picker' }).returning();
+        groups.push(g);
+        resolvedGroup.push(g.id);
+      }
+      continue;
+    }
     const typed = r.interests.split(',').map(s => s.trim()).filter(Boolean).slice(0, 25);
     if (r.interestGroupId === '__custom' || (!r.interestGroupId && typed.length)) {
       if (!typed.length) {

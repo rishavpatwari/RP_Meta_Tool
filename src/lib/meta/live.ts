@@ -5,7 +5,7 @@ import type { AdPlacement } from '../report/attribution';
 import { fundsFromMeta } from '../report/funds';
 
 import { purchasesFrom } from '../rules/wastage';
-import { adsetFields, campaignFields, creativeFeatures } from '../launch/settings';
+import { adsetFields, campaignFields, cleanItems, creativeFeatures, flexGroup, TARGET_TYPES, type TargetItem } from '../launch/settings';
 
 const API_VERSION = process.env.META_API_VERSION || 'v23.0';
 const BASE = process.env.META_GRAPH_URL || `https://graph.facebook.com/${API_VERSION}`;
@@ -74,7 +74,8 @@ export function adsetBody(spec: AdSetSpec, acct: AccountCtx): J {
   };
   if (spec.gender === 'male') targeting.genders = [1];
   if (spec.gender === 'female') targeting.genders = [2];
-  if (spec.interests.length) targeting.flexible_spec = [{ interests: spec.interests.map(i => ({ id: i.id, name: i.name })) }];
+  const first: TargetItem[] = [...spec.interests.map(i => ({ id: i.id, name: i.name, type: 'interests' as const })), ...(spec.items ?? [])];
+  if (first.length) targeting.flexible_spec = [flexGroup(first)];
   const body: J = {
     name: spec.name.slice(0, 200),
     campaign_id: spec.campaignId,
@@ -95,7 +96,7 @@ export function adsetBody(spec: AdSetSpec, acct: AccountCtx): J {
     if (cbo) delete body.bid_strategy;
     Object.assign(body, adsetFields(spec.settings, targeting, spec.narrow ?? []));
   } else if (spec.narrow?.length) {
-    targeting.flexible_spec = [...((targeting.flexible_spec as unknown[]) ?? []), { interests: spec.narrow }];
+    targeting.flexible_spec = [...((targeting.flexible_spec as unknown[]) ?? []), flexGroup(spec.narrow)];
   }
   if (acct.pixelId) body.promoted_object = { pixel_id: acct.pixelId, custom_event_type: 'PURCHASE' };
   if (spec.settings?.campaign.catalogId && spec.settings.adset.productSetId) {
@@ -180,6 +181,31 @@ export function pickInterest(word: string, list: Array<{ id: string; name: strin
     }
   }
   return best;
+}
+
+/** Meta's targeting answers → items, keeping only the kinds a flexible_spec accepts. */
+function toItems(list: J[]): TargetItem[] {
+  return cleanItems(
+    list
+      .map(x => {
+        const type = String(x.type ?? 'interests');
+        const path = Array.isArray(x.path) ? (x.path as string[]).join(' › ') : '';
+        return { id: x.id, name: x.name, type, path, size: Number(x.audience_size_lower_bound ?? x.audience_size ?? 0) || null };
+      })
+      .filter(x => (TARGET_TYPES as readonly string[]).includes(x.type)),
+    500
+  );
+}
+
+/** Meta's targeting tree changes rarely; keep it for a day per account. */
+const trees = new Map<string, { at: number; items: Promise<TargetItem[]> }>();
+function cachedTree(key: string, fn: () => Promise<TargetItem[]>) {
+  const hit = trees.get(key);
+  if (hit && Date.now() - hit.at < 86_400_000) return hit.items;
+  const items = fn();
+  trees.set(key, { at: Date.now(), items });
+  items.catch(() => trees.delete(key));
+  return items;
 }
 
 /** Meta's learning phase: LEARNING, FAIL (= "Learning limited"), SUCCESS (out of learning). */
@@ -497,6 +523,25 @@ export class LiveProvider implements AdsProvider {
     })) as { data?: { users_lower_bound?: number; users_upper_bound?: number } };
     const d = r.data;
     return d?.users_lower_bound !== undefined ? { lower: Number(d.users_lower_bound), upper: Number(d.users_upper_bound ?? d.users_lower_bound) } : null;
+  }
+
+  async targetingSearch(acct: AccountCtx, q: string) {
+    // Interests, behaviours and demographics together, the way Ads Manager's detailed targeting searches.
+    const r = (await this.graph(acct, 'GET', `act_${acct.accountId}/targetingsearch`, { q, locale: 'en_US' })) as { data?: J[] };
+    return toItems(r.data ?? []);
+  }
+
+  async targetingBrowse(acct: AccountCtx) {
+    return cachedTree(acct.accountId, async () => {
+      const r = (await this.graph(acct, 'GET', `act_${acct.accountId}/targetingbrowse`, { locale: 'en_US' })) as { data?: J[] };
+      return toItems(r.data ?? []);
+    });
+  }
+
+  async targetingSuggestions(acct: AccountCtx, names: string[]) {
+    if (!names.length) return [];
+    const r = (await this.graph(acct, 'GET', 'search', { type: 'adinterestsuggestion', interest_list: JSON.stringify(names.slice(0, 10)), limit: '25', locale: 'en_US' })) as { data?: J[] };
+    return toItems((r.data ?? []).map(x => ({ ...x, type: 'interests' })));
   }
 
   async searchInterests(acct: AccountCtx, q: string) {

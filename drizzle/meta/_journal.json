@@ -57,6 +57,13 @@
       "when": 1798140150730,
       "tag": "0007_auto_copy_hash",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798142935830,
+      "tag": "0008_interest_items",
+      "breakpoints": true
     }
   ]
 }

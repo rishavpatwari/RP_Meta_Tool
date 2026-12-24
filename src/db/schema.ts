@@ -275,6 +275,8 @@ export const interestGroups = pgTable('interest_groups', {
   brandId: uuid('brand_id').references(() => brands.id, { onDelete: 'cascade' }),
   name: text('name').notNull(),
   keywords: text('keywords').array().notNull().default([]),
+  /** Exact Meta targeting picked in the picker (interests, behaviours, demographics); used as is, never searched again */
+  items: jsonb('items').$type<Array<{ id: string; name: string; type: string; path?: string; size?: number | null }>>().notNull().default([]),
   notes: text('notes'),
   source: text('source').notNull().default('custom'),
   active: boolean('active').notNull().default(true),

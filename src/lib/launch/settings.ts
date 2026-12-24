@@ -100,6 +100,45 @@ export const SPECIAL_CATEGORIES: Array<[string, string]> = [
   ['ISSUES_ELECTIONS_POLITICS', 'Social issues, elections or politics']
 ];
 
+/** One thing from Meta's detailed targeting: an interest, a behaviour or a demographic. */
+export const TARGET_TYPES = ['interests', 'behaviors', 'life_events', 'family_statuses', 'industries', 'income', 'education_statuses', 'work_positions', 'work_employers'] as const;
+export type TargetType = (typeof TARGET_TYPES)[number];
+export type TargetItem = { id: string; name: string; type: TargetType; path?: string; size?: number | null };
+export const TARGET_TYPE_LABEL: Record<TargetType, string> = {
+  interests: 'Interest',
+  behaviors: 'Behaviour',
+  life_events: 'Life event',
+  family_statuses: 'Family',
+  industries: 'Industry',
+  income: 'Income',
+  education_statuses: 'Education',
+  work_positions: 'Job title',
+  work_employers: 'Employer'
+};
+
+/** Keeps only well-formed items (from the screen, a saved group or an old launch). */
+export function cleanItems(v: unknown, max = 50): TargetItem[] {
+  if (!Array.isArray(v)) return [];
+  const seen = new Set<string>();
+  const out: TargetItem[] = [];
+  for (const x of v as Array<Record<string, unknown>>) {
+    const id = String(x?.id ?? '').trim();
+    const type = String(x?.type ?? 'interests') as TargetType;
+    if (!/^[\w.-]{1,40}$/.test(id) || !(TARGET_TYPES as readonly string[]).includes(type) || seen.has(`${type}:${id}`)) continue;
+    seen.add(`${type}:${id}`);
+    out.push({ id, name: String(x?.name ?? id).slice(0, 120), type, path: x?.path ? String(x.path).slice(0, 200) : undefined, size: x?.size === null || x?.size === undefined ? null : Number(x.size) || null });
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+/** One "OR" group of Meta's flexible_spec: items of every type, matched if any one fits. */
+export function flexGroup(items: TargetItem[]) {
+  const g: Record<string, Array<{ id: string; name: string }>> = {};
+  for (const i of items) (g[i.type] ??= []).push({ id: i.id, name: i.name });
+  return g;
+}
+
 export type LaunchSettings = {
   campaign: {
     budgetMode: BudgetMode;
@@ -134,6 +173,8 @@ export type LaunchSettings = {
     positions: Record<Platform, string[]>;
     /** People must also match one of these (Meta's "Narrow further") */
     narrowInterests: string[];
+    /** Exact Meta items for "Narrow further", picked in the targeting picker */
+    narrowItems: TargetItem[];
     /** Product set id when a catalog is used */
     productSetId: string;
   };
@@ -172,6 +213,7 @@ export const DEFAULT_SETTINGS: LaunchSettings = {
     platforms: ['facebook', 'instagram'],
     positions: { facebook: ['feed', 'story', 'facebook_reels'], instagram: ['stream', 'story', 'reels', 'explore'], messenger: [], audience_network: [] },
     narrowInterests: [],
+    narrowItems: [],
     productSetId: ''
   },
   ad: {
@@ -230,6 +272,7 @@ export function normalizeSettings(raw: unknown, base: LaunchSettings = DEFAULT_S
       platforms: s.platforms === undefined ? base.adset.platforms : platforms,
       positions,
       narrowInterests: s.narrowInterests === undefined ? base.adset.narrowInterests : strs(s.narrowInterests, 25),
+      narrowItems: s.narrowItems === undefined ? base.adset.narrowItems : cleanItems(s.narrowItems, 25),
       productSetId: s.productSetId === undefined ? base.adset.productSetId : id(s.productSetId)
     },
     ad: {
@@ -302,7 +345,7 @@ export function attributionSpec(a: Attribution) {
  * The ad set fields the settings add on top of name, budget and targeting basics.
  * `targeting` is changed in place (Advantage+ audience, narrowing, placements, exclusions).
  */
-export function adsetFields(st: LaunchSettings, targeting: Record<string, unknown>, narrow: Array<{ id: string; name: string }>) {
+export function adsetFields(st: LaunchSettings, targeting: Record<string, unknown>, narrow: TargetItem[]) {
   const f: Record<string, unknown> = { attribution_spec: attributionSpec(st.adset.attribution) };
   if (st.campaign.budgetMode === 'abo') {
     f.bid_strategy = st.adset.bidStrategy;
@@ -328,7 +371,7 @@ export function adsetFields(st: LaunchSettings, targeting: Record<string, unknow
   }
   if (narrow.length) {
     const flex = Array.isArray(targeting.flexible_spec) ? (targeting.flexible_spec as unknown[]) : [];
-    targeting.flexible_spec = [...flex, { interests: narrow }];
+    targeting.flexible_spec = [...flex, flexGroup(narrow)];
   }
   if (st.adset.customers === 'new' && st.adset.existingCustomersAudienceId) targeting.excluded_custom_audiences = [{ id: st.adset.existingCustomersAudienceId }];
   if (st.adset.placements === 'manual') {

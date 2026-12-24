@@ -2,10 +2,11 @@
 
 import { eq } from 'drizzle-orm';
 import { db } from '@/db';
-import { brands } from '@/db/schema';
+import { brands, interestGroups } from '@/db/schema';
 import { requireBrand } from '@/lib/auth';
 import { audit } from '@/lib/audit';
-import { normalizeSettings } from '@/lib/launch/settings';
+import { cleanItems, normalizeSettings } from '@/lib/launch/settings';
+import { and } from 'drizzle-orm';
 import { ensureAutoCopy, type AutoCopy } from '@/lib/services/auto-copy';
 import { parseQuickLaunch, runQuickLaunch, type QuickLaunchResult } from '@/lib/launch/quick';
 
@@ -48,4 +49,21 @@ export async function launchTextsAction(slug: string, productId: string, languag
   } catch (e) {
     return { ok: false, message: (e as Error).message, copies: [] };
   }
+}
+
+/** Saves picked Meta targeting as one of this brand's interest groups (same name replaces it). */
+export async function saveTargetGroupAction(slug: string, name: string, raw: unknown): Promise<{ ok: boolean; message: string; group?: { id: string; name: string; keywords: string[]; own: boolean } }> {
+  const { user, brand, role } = await requireBrand(slug);
+  if (!(role === 'admin' || role === 'editor' || role === 'reviewer')) return { ok: false, message: 'Your role can only view' };
+  const items = cleanItems(raw);
+  const title = name.trim().slice(0, 120);
+  if (!title) return { ok: false, message: 'Give the group a name' };
+  if (!items.length) return { ok: false, message: 'Pick at least one item' };
+  const keywords = items.map(i => i.name);
+  const [own] = await db.select().from(interestGroups).where(and(eq(interestGroups.brandId, brand.id), eq(interestGroups.name, title))).limit(1);
+  const [g] = own
+    ? await db.update(interestGroups).set({ items, keywords, active: true }).where(eq(interestGroups.id, own.id)).returning()
+    : await db.insert(interestGroups).values({ brandId: brand.id, name: title, items, keywords, source: 'picker' }).returning();
+  await audit({ userId: user.id, brandId: brand.id, action: 'interest_group_pick', entityType: 'interest_group', entityId: g.id, detail: { items: items.length } });
+  return { ok: true, message: `Saved "${title}" with ${items.length} item(s)`, group: { id: g.id, name: g.name, keywords, own: true } };
 }

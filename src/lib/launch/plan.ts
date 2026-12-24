@@ -1,4 +1,4 @@
-import { normalizeSettings, settingsErrors, settingsWarnings, textOptions, type LaunchSettings } from './settings';
+import { normalizeSettings, settingsErrors, settingsWarnings, textOptions, type LaunchSettings, type TargetItem } from './settings';
 import type { LaunchInput, LaunchMap, LaunchRowInput } from '@/db/schema';
 import { IN_REGION_KEYS, type GeoSpec } from '../meta/types';
 
@@ -37,7 +37,7 @@ export type PlanCopy = {
   description: string;
   cta: string;
 };
-export type PlanInterestGroup = { id: string; name: string; keywords: string[] };
+export type PlanInterestGroup = { id: string; name: string; keywords: string[]; items?: TargetItem[] };
 
 export type PlanContext = {
   brandCode: string;

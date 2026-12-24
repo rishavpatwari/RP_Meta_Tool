@@ -1,5 +1,5 @@
 import { adsetBody, creativeBody } from './live';
-import { campaignFields } from '../launch/settings';
+import { campaignFields, type TargetItem } from '../launch/settings';
 import crypto from 'node:crypto';
 import { and, eq, inArray } from 'drizzle-orm';
 import { db } from '@/db';
@@ -8,6 +8,34 @@ import { MetaError, type BreakdownKind, type BreakdownRow, type AccessReport, ty
 import { addMetrics, emptyMetrics, listDays, rangeDays, type DateRange, type Level, type Metrics } from '../report/metrics';
 import type { AdPlacement } from '../report/attribution';
 import type { AccountFunds } from '../report/funds';
+
+/** A small copy of Meta's detailed targeting tree for the demo account (real names, made-up sizes). */
+const DEMO_TREE: TargetItem[] = (
+  [
+    ['behaviors', 'Purchase behaviour', 'Engaged shoppers', 'demo_b_engaged', 210_000_000],
+    ['behaviors', 'Digital activities', 'Online spenders (active)', 'demo_b_online', 95_000_000],
+    ['behaviors', 'Digital activities', 'Facebook Page admins', 'demo_b_admins', 60_000_000],
+    ['behaviors', 'Mobile device user', 'Primary email domain: gmail', 'demo_b_gmail', 120_000_000],
+    ['behaviors', 'Travel', 'Frequent travellers', 'demo_b_travel', 70_000_000],
+    ['behaviors', 'Anniversary', 'Anniversary within 30 days', 'demo_b_anniv', 9_000_000],
+    ['life_events', 'Life events', 'Newly engaged (3 months)', 'demo_l_engaged', 4_000_000],
+    ['life_events', 'Life events', 'New job', 'demo_l_job', 6_000_000],
+    ['life_events', 'Life events', 'Recently moved', 'demo_l_moved', 8_000_000],
+    ['family_statuses', 'Demographics › Parents', 'Parents (all)', 'demo_f_parents', 140_000_000],
+    ['family_statuses', 'Demographics › Parents', 'Parents with teenagers (13-17)', 'demo_f_teens', 40_000_000],
+    ['family_statuses', 'Demographics › Parents', 'Parents with pre-schoolers (3-5)', 'demo_f_pre', 30_000_000],
+    ['industries', 'Demographics › Work › Industries', 'Healthcare and medical services', 'demo_i_health', 15_000_000],
+    ['industries', 'Demographics › Work › Industries', 'IT and technical services', 'demo_i_it', 25_000_000],
+    ['education_statuses', 'Demographics › Education', 'College graduate', 'demo_e_grad', 90_000_000],
+    ['interests', 'Interests › Fitness and wellness', 'Physical fitness', 'demo_n_fitness', 180_000_000],
+    ['interests', 'Interests › Fitness and wellness', 'Bodybuilding', 'demo_n_body', 60_000_000],
+    ['interests', 'Interests › Fitness and wellness', 'Yoga', 'demo_n_yoga', 110_000_000],
+    ['interests', 'Interests › Food and drink', 'Healthy diet', 'demo_n_diet', 70_000_000],
+    ['interests', 'Interests › Food and drink', 'Indian cuisine', 'demo_n_indian', 130_000_000],
+    ['interests', 'Interests › Food and drink', 'Cooking', 'demo_n_cooking', 160_000_000],
+    ['interests', 'Interests › Shopping and fashion', 'Online shopping', 'demo_n_shop', 200_000_000]
+  ] as Array<[TargetItem['type'], string, string, string, number]>
+).map(([type, path, name, id, size]) => ({ id, name, type, path, size }));
 
 const DEMO_SLICES: Record<BreakdownKind, string[]> = {
   age: ['18-24', '25-34', '35-44', '45-54', '55-64', '65+'],
@@ -270,6 +298,32 @@ export class DemoProvider implements AdsProvider {
     if (spec.settings?.adset.advantageAudience) base = Math.max(base, 300_000_000);
     const lower = Math.round(base * 0.85 / 1000) * 1000;
     return { lower, upper: Math.round(base * 1.15 / 1000) * 1000 };
+  }
+
+  async targetingSearch(_acct: AccountCtx, q: string) {
+    const k = q.trim().toLowerCase();
+    const interests = await this.searchInterests(_acct, q);
+    const tree = DEMO_TREE.filter(i => i.type !== 'interests' && (i.name.toLowerCase().includes(k) || (i.path ?? '').toLowerCase().includes(k)));
+    return [...interests.map(i => ({ id: i.id, name: i.name, type: 'interests' as const, path: i.path, size: i.size })), ...tree].slice(0, 30);
+  }
+
+  async targetingBrowse() {
+    return DEMO_TREE;
+  }
+
+  async targetingSuggestions(_acct: AccountCtx, names: string[]) {
+    const picked = new Set(names.map(n => n.toLowerCase()));
+    const groups = await db.select({ keywords: interestGroups.keywords }).from(interestGroups);
+    // Words that sit in the same saved groups as the picked ones, like Meta's "suggestions".
+    const near = new Map<string, number>();
+    for (const g of groups) {
+      if (!g.keywords.some(w => picked.has(w.toLowerCase()))) continue;
+      for (const w of g.keywords) if (!picked.has(w.toLowerCase())) near.set(w, (near.get(w) ?? 0) + 1);
+    }
+    return [...near.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 20)
+      .map(([w]) => ({ id: `demo_${crypto.createHash('md5').update(w).digest('hex').slice(0, 10)}`, name: w, type: 'interests' as const, path: 'Suggested (demo)', size: 5_000_000 + (crypto.createHash('md5').update(w).digest().readUInt32BE(0) % 80_000_000) }));
   }
 
   async searchInterests(_acct: AccountCtx, q: string) {

@@ -52,7 +52,7 @@ describe('launch settings', () => {
   });
   it('manual placements and narrowing', () => {
     const s = normalizeSettings({ adset: { placements: 'manual', platforms: ['instagram'], positions: { instagram: ['stream', 'reels'] }, narrowInterests: ['Engaged shoppers'] } });
-    const a = adsetBody({ ...base, narrow: [{ id: '9', name: 'Engaged shoppers' }], settings: s }, acct) as { targeting: Record<string, unknown> };
+    const a = adsetBody({ ...base, narrow: [{ id: '9', name: 'Engaged shoppers', type: 'interests' as const }], settings: s }, acct) as { targeting: Record<string, unknown> };
     expect(a.targeting.publisher_platforms).toEqual(['instagram']);
     expect(a.targeting.instagram_positions).toEqual(['stream', 'reels']);
     expect(a.targeting.flexible_spec).toEqual([{ interests: [{ id: '1', name: 'Gym' }] }, { interests: [{ id: '9', name: 'Engaged shoppers' }] }]);
@@ -115,5 +115,25 @@ describe('Meta interest matching', () => {
     const { normalizeSettings } = await import('../src/lib/launch/settings');
     const s = normalizeSettings({ adset: { placements: 'manual', platforms: ['facebook'], positions: { facebook: ['feed', 'video_feeds'] } } });
     expect(s.adset.positions.facebook).toEqual(['feed']);
+  });
+});
+
+describe('detailed targeting items', () => {
+  it('behaviours and demographics go into the same OR group as interests, narrowing in a second group', async () => {
+    const { normalizeSettings } = await import('../src/lib/launch/settings');
+    const { adsetBody } = await import('../src/lib/meta/live');
+    const s = normalizeSettings({ adset: { narrowItems: [{ id: '6002714895372', name: 'Engaged shoppers', type: 'behaviors' }] } });
+    const a = adsetBody(
+      { name: 'x', campaignId: 'c', dailyBudget: 300, geo: { countries: ['IN'], regions: [], pincodes: [] }, ageMin: 25, ageMax: 55, gender: 'all', interests: [{ id: '1', name: 'Gym' }], items: [{ id: '7', name: 'Parents (all)', type: 'family_statuses' }], narrow: s.adset.narrowItems, settings: s },
+      { accountId: '1', token: 't', pageId: 'P', instagramId: null, pixelId: null } as never
+    ) as { targeting: { flexible_spec: unknown[] } };
+    expect(a.targeting.flexible_spec).toEqual([
+      { interests: [{ id: '1', name: 'Gym' }], family_statuses: [{ id: '7', name: 'Parents (all)' }] },
+      { behaviors: [{ id: '6002714895372', name: 'Engaged shoppers' }] }
+    ]);
+  });
+  it('drops junk items', async () => {
+    const { cleanItems } = await import('../src/lib/launch/settings');
+    expect(cleanItems([{ id: '1', name: 'a', type: 'interests' }, { id: '1', name: 'a', type: 'interests' }, { id: 'x y', name: 'b', type: 'interests' }, { id: '2', name: 'c', type: 'nope' }])).toHaveLength(1);
   });
 });

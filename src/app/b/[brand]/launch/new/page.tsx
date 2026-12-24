@@ -5,7 +5,7 @@ import { adAccounts, brandAdAccounts, copyVariants, interestGroups, products } f
 import { canEdit, requireBrand } from '@/lib/auth';
 import { IN_REGION_KEYS, liveAllowed } from '@/lib/meta';
 import { QuickLaunch } from '@/components/quick-launch';
-import { normalizeSettings } from '@/lib/launch/settings';
+import { cleanItems, normalizeSettings } from '@/lib/launch/settings';
 
 export default async function NewLaunchPage({ params }: { params: Promise<{ brand: string }> }) {
   const { brand, role } = await requireBrand((await params).brand);
@@ -42,7 +42,7 @@ export default async function NewLaunchPage({ params }: { params: Promise<{ bran
         brandCode={brand.code}
         products={prods.map(p => ({ id: p.id, title: p.title, image: p.image, hasLink: !!p.url && /^https:\/\//.test(p.url) }))}
         copies={copies}
-        groups={groups.map(g => ({ id: g.id, name: g.name, keywords: g.keywords, own: !!g.brandId }))}
+        groups={groups.map(g => ({ id: g.id, name: g.name, keywords: g.keywords, own: !!g.brandId, items: cleanItems(g.items) }))}
         accounts={accounts.map(({ a }) => ({ id: a.id, name: a.name, live: liveAllowed(a) }))}
         languages={brand.languages.length ? brand.languages : ['English', 'Hindi']}
         states={Object.keys(IN_REGION_KEYS).sort()}

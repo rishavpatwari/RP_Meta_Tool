@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { TargetingPicker } from '@/components/targeting-picker';
 import {
   ATTRIBUTIONS,
   BID_STRATEGIES,
@@ -13,7 +14,8 @@ import {
   settingsWarnings,
   type BidStrategy,
   type LaunchSettings,
-  type Platform
+  type Platform,
+  TARGET_TYPE_LABEL
 } from '@/lib/launch/settings';
 
 type Props = {
@@ -97,6 +99,7 @@ export function InterestSearch({ brand, accountId, onPick, placeholder }: { bran
 
 export function LaunchSettingsForm({ value: st, onChange, adsetCount, brand, accountId }: Props) {
   const [open, setOpen] = useState<'' | 'campaign' | 'adset' | 'ad'>('');
+  const [narrowPick, setNarrowPick] = useState(false);
   const set = (fn: (s: LaunchSettings) => void) => {
     const n = structuredClone(st);
     fn(n);
@@ -209,7 +212,26 @@ export function LaunchSettingsForm({ value: st, onChange, adsetCount, brand, acc
                 <button type="button" key={n} className="chip on" onClick={() => set(s => void (s.adset.narrowInterests = s.adset.narrowInterests.filter(x => x !== n)))}>{n} ×</button>
               ))}
             </div>
-            <InterestSearch brand={brand} accountId={accountId} placeholder="Add a narrowing interest, like Engaged shoppers" onPick={name => set(s => void (s.adset.narrowInterests = Array.from(new Set([...s.adset.narrowInterests, name]))))} />
+            <div className="ql-chips">
+              {st.adset.narrowItems.map(n => (
+                <button type="button" key={`${n.type}:${n.id}`} className="chip on" onClick={() => set(s => void (s.adset.narrowItems = s.adset.narrowItems.filter(x => !(x.id === n.id && x.type === n.type))))}>{n.name} · {TARGET_TYPE_LABEL[n.type]} ×</button>
+              ))}
+              <button type="button" className="small" onClick={() => setNarrowPick(true)}>Pick behaviours, demographics or interests…</button>
+            </div>
+            <InterestSearch brand={brand} accountId={accountId} placeholder="Or type an interest word" onPick={name => set(s => void (s.adset.narrowInterests = Array.from(new Set([...s.adset.narrowInterests, name]))))} />
+            {narrowPick && (
+              <TargetingPicker
+                brand={brand}
+                accountId={accountId}
+                title="Narrow further: people must also match one of these"
+                initial={st.adset.narrowItems}
+                onClose={() => setNarrowPick(false)}
+                onDone={items => {
+                  set(s => void (s.adset.narrowItems = items));
+                  setNarrowPick(false);
+                }}
+              />
+            )}
           </div>
           <div className="ql-field" style={{ marginTop: 10 }}>
             <span>Placements</span>
