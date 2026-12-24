@@ -1,7 +1,8 @@
 'use client';
 
-import { useMemo, useRef, useState } from 'react';
-import { quickLaunchAction, saveLaunchDefaultsAction } from '@/app/quick-launch-actions';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { launchTextsAction, quickLaunchAction, saveLaunchDefaultsAction } from '@/app/quick-launch-actions';
+import type { AutoCopy } from '@/lib/services/auto-copy';
 import { LaunchSettingsForm, InterestSearch } from '@/components/launch-settings';
 import type { LaunchSettings } from '@/lib/launch/settings';
 import type { QuickLaunchResult } from '@/lib/launch/quick';
@@ -75,9 +76,25 @@ export function QuickLaunch(props: {
   const live = !!account?.live;
   const product = products.find(p => p.id === productId);
   const productCopies = copies.filter(c => c.language === language && (c.productId === productId || c.productId === null));
-  const copyChoice = copyId && (copyId === '__new' || productCopies.some(c => c.id === copyId)) ? copyId : productCopies[0]?.id ?? '__new';
+  // The 5 automatic texts for this product and language, written as soon as the product is picked.
+  const [auto, setAuto] = useState<{ key: string; busy: boolean; message: string; copies: AutoCopy[] }>({ key: '', busy: false, message: '', copies: [] });
+  const autoKey = `${productId}|${language}`;
+  async function loadTexts(force = false) {
+    if (!productId) return;
+    setAuto(a => ({ ...a, key: autoKey, busy: true, message: force ? 'Rewriting the 5 texts…' : 'Writing the 5 texts for this product…' }));
+    const r = await launchTextsAction(brand, productId, language, force).catch(e => ({ ok: false, message: (e as Error).message, copies: [] as AutoCopy[] }));
+    setAuto({ key: autoKey, busy: false, message: r.message, copies: r.copies });
+  }
+  useEffect(() => {
+    if (auto.key !== autoKey && !auto.busy) void loadTexts(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoKey]);
+  const autoReady = auto.copies.filter(c => c.status === 'approved' || c.status === 'live');
+  const allCount = new Set([...productCopies.map(c => c.id), ...autoReady.map(c => c.id)]).size;
+  const copyChoice =
+    copyId && (copyId === '__new' || copyId === '__all' || productCopies.some(c => c.id === copyId)) ? copyId : allCount ? '__all' : '__new';
   const writing = copyChoice === '__new';
-  const activeCopy = writing ? '' : copyChoice;
+  const activeCopy = writing || copyChoice === '__all' ? '' : copyChoice;
   const active = rows.filter(r => !r.skip);
   const totalNum = Number(total) || 0;
   const even = active.length ? Math.floor(totalNum / active.length) : 0;
@@ -193,6 +210,7 @@ export function QuickLaunch(props: {
     if (!productId) return setResult({ ok: false, message: 'Pick the product' });
     if (!active.length) return setResult({ ok: false, message: 'Drop your creatives folder first' });
     if (writing && !newText.trim()) return setResult({ ok: false, message: 'Pick an ad copy or write one' });
+    if (copyChoice === '__all' && !allCount) return setResult({ ok: false, message: 'No approved texts yet for this product and language' });
     const prevLaunch = result?.launchId ?? '';
     setResult(null);
     setBusy('Uploading images…');
@@ -293,10 +311,11 @@ export function QuickLaunch(props: {
         {where === 'pincodes' && <textarea value={pincodes} onChange={e => setPincodes(e.target.value)} placeholder="Pincodes, comma or one per line" rows={3} />}
         <div className="ql-copy">
           <label className="ql-field" style={{ flex: 1 }}>
-            <span>Ad copy (used on every ad)</span>
+            <span>Ad texts</span>
             <select value={copyChoice} onChange={e => setCopyId(e.target.value)}>
-              {productCopies.map(c => <option key={c.id} value={c.id}>{c.headline || c.primaryText.slice(0, 60)}</option>)}
-              <option value="__new">Write a new one…</option>
+              {allCount > 0 && <option value="__all">All approved texts ({allCount}): up to 5 of each on every ad</option>}
+              {productCopies.map(c => <option key={c.id} value={c.id}>Only: {c.headline || c.primaryText.slice(0, 60)}</option>)}
+              <option value="__new">Write my own…</option>
             </select>
           </label>
           {writing && (
@@ -306,7 +325,28 @@ export function QuickLaunch(props: {
             </>
           )}
         </div>
-        {!writing && <p className="small muted ql-copytext">{productCopies.find(c => c.id === activeCopy)?.primaryText.slice(0, 220)}</p>}
+        <div className="ql-texts">
+          <div className="ql-texts-head">
+            <b>AI texts for this product ({language})</b>
+            <span className="small muted">{auto.busy ? auto.message : auto.message}</span>
+            <span className="grow" />
+            <button type="button" className="small" disabled={auto.busy || !productId} onClick={() => loadTexts(true)}>{auto.busy ? 'Writing…' : 'Rewrite all 5'}</button>
+            <a className="small" href={`/b/${brand}/copy`}>Edit on the Copy page</a>
+          </div>
+          {auto.copies.length > 0 && (
+            <div className="ql-texts-grid">
+              {auto.copies.map(c => (
+                <div key={c.id} className={`ql-text${c.status === 'approved' || c.status === 'live' ? '' : ' flagged'}`}>
+                  <div className="small muted">{c.angle}{c.status === 'approved' || c.status === 'live' ? '' : ' · waits for review'}</div>
+                  <div className="ql-text-body">{c.primaryText}</div>
+                  <div><b>{c.headline}</b></div>
+                  <div className="small muted">{c.description}</div>
+                  {c.warnings.length > 0 && <div className="warn" style={{ margin: '6px 0 0' }}>{c.warnings[0]}</div>}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
 
       <LaunchSettingsForm value={settings} onChange={setSettings} adsetCount={Math.max(1, active.length)} brand={brand} accountId={accountId} />

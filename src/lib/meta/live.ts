@@ -126,7 +126,10 @@ export function creativeBody(spec: AdSpec, acct: AccountCtx): J {
       images: [{ hash: spec.imageHash }],
       bodies: texts!.bodies.map(text => ({ text })),
       titles: texts!.titles.map(text => ({ text })),
-      descriptions: (texts!.descriptions.length ? texts!.descriptions : [spec.description]).filter(Boolean).map(text => ({ text })),
+      ...(() => {
+        const d = (texts!.descriptions.length ? texts!.descriptions : [spec.description]).filter(Boolean);
+        return d.length ? { descriptions: d.map(text => ({ text })) } : {};
+      })(),
       link_urls: [{ website_url: spec.link }],
       call_to_action_types: [cta],
       ad_formats: ['SINGLE_IMAGE'],

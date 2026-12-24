@@ -83,3 +83,20 @@ describe('launch settings', () => {
     expect(d.some(x => /new_thing/.test(x))).toBe(true);
   });
 });
+
+describe('automatic ad texts', () => {
+  it('flags food health claims', async () => {
+    const { checkWording } = await import('../src/lib/warnings');
+    expect(checkWording('Helps control blood sugar').map(w => w.term)).toContain('controls sugar');
+    expect(checkWording('No sugar spike after meals').map(w => w.term)).toContain('controls sugar');
+    expect(checkWording('Lose 5 kg in a month').map(w => w.term)).toContain('weight loss');
+    expect(checkWording('शुगर कंट्रोल करे').length).toBeGreaterThan(0);
+    expect(checkWording('3 rotis give you 30g protein')).toEqual([]);
+  });
+  it('rewrites only when the product facts change', async () => {
+    const { autoCopyHash } = await import('../src/lib/services/auto-copy');
+    const p = { title: 'Atta', descriptionHtml: 'a', priceMin: '999', compareAtMax: null, heroIngredients: [], claimsToTest: [], audienceNotes: null } as never;
+    expect(autoCopyHash(p, ['English'])).toBe(autoCopyHash(p, ['English']));
+    expect(autoCopyHash({ ...(p as object), priceMin: '899' } as never, ['English'])).not.toBe(autoCopyHash(p, ['English']));
+  });
+});

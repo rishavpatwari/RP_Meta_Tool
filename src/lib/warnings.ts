@@ -18,6 +18,12 @@ const RULES: Rule[] = [
   { pattern: /\bdo you (have|suffer)|\bare you (diabetic|obese|overweight)\b|\byour (diabetes|sugar|bp|blood pressure|cholesterol)\b/i, term: 'personal attributes', reason: 'Text that assumes the viewer has a condition breaks Meta\u2019s personal attributes policy' },
   { pattern: /\b(miracle|magic)\b/i, term: 'miracle / magic', reason: 'Miracle claims are often rejected' },
   { pattern: /\bdoctor[s]? (recommend|approved)|\bclinically proven\b/i, term: 'doctor approved / clinically proven', reason: 'Needs proof on file; Meta may ask for it' },
+  // Food health claims (FSSAI needs approved wording; Meta often rejects these)
+  { pattern: /\b(control(s|led|ling)?|lower(s|ed|ing)?|reduc(e|es|ed|ing)|manag(e|es|ed|ing)|balanc(e|es|ed|ing))\s+(your\s+)?(blood\s+)?sugar\b|\bsugar\s+control\b|\bsugar\s+spikes?\b/i, term: 'controls sugar', reason: 'Blood-sugar claims on food need FSSAI-approved wording; Meta often rejects them' },
+  { pattern: /\b(lose|losing|lost)\s+(\d+\s*kg|weight|fat)\b|\bweight\s*loss\b|\bfat\s*(loss|burn(er|ing)?)\b|\bslim\s*down\b/i, term: 'weight loss', reason: 'Weight-loss claims are restricted by Meta and need proof under FSSAI' },
+  { pattern: /\bdiabet(es|ic)\b/i, term: 'diabetes', reason: 'Naming a disease on a food ad reads as a medical claim (FSSAI) and can break Meta\u2019s health rules' },
+  { pattern: /\b(immunity|immune)\s+boost(er|ing)?\b|\bboosts?\s+(your\s+)?immunity\b/i, term: 'boosts immunity', reason: 'Immunity claims on food need FSSAI-approved wording' },
+  { pattern: /शुगर\s*(कंट्रोल|कम)|वजन\s*(कम|घटा)|डायबिटीज|मधुमेह/, term: 'शुगर कंट्रोल / वजन कम', reason: 'Sugar or weight claims in Hindi need FSSAI-approved wording; Meta often rejects them' },
   // Hindi
   { pattern: /इलाज|जड़ से|हमेशा के लिए|गारंटी|दवा (छोड़|बंद)/, term: 'इलाज / जड़ से / गारंटी', reason: 'Cure or guarantee wording in Hindi is often rejected' }
 ];

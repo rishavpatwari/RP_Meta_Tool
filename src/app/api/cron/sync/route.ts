@@ -5,6 +5,7 @@ import { db } from '@/db';
 import { brands } from '@/db/schema';
 import { isShopifyConfigured } from '@/lib/shopify';
 import { syncBrandCatalog } from '@/lib/services/catalog';
+import { autoCopyForCatalog } from '@/lib/services/auto-copy';
 
 /** Nightly full Shopify sync for every brand that is connected. Call with header x-cron-secret. */
 export async function POST(req: Request) {
@@ -20,7 +21,7 @@ export async function POST(req: Request) {
       continue;
     }
     try {
-      results[b.slug] = await syncBrandCatalog(b);
+      results[b.slug] = { catalog: await syncBrandCatalog(b), adTexts: await autoCopyForCatalog(b) };
     } catch (err) {
       results[b.slug] = { error: (err as Error).message };
     }

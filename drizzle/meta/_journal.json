@@ -50,6 +50,13 @@
       "when": 1798139930647,
       "tag": "0006_launch_defaults",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798140150730,
+      "tag": "0007_auto_copy_hash",
+      "breakpoints": true
     }
   ]
 }

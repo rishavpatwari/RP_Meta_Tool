@@ -137,6 +137,8 @@ export const products = pgTable(
     licenceType: text('licence_type'),
     priority: integer('priority').notNull().default(0),
     advertise: boolean('advertise').notNull().default(false),
+    /** Fingerprint of the product facts the automatic ad texts were written from; a change rewrites them. */
+    autoCopyHash: text('auto_copy_hash'),
     createdAt: createdAt(),
     updatedAt: updatedAt()
   },

@@ -1,0 +1,1 @@
+ALTER TABLE "products" ADD COLUMN "auto_copy_hash" text;

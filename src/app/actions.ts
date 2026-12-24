@@ -27,6 +27,7 @@ import { audit } from '@/lib/audit';
 import { syncBrandCatalog } from '@/lib/services/catalog';
 import { createAsset, importDriveFolder, importShopifyImages } from '@/lib/services/assets';
 import { changeStatus } from '@/lib/services/review';
+import { autoCopyForCatalog } from '@/lib/services/auto-copy';
 import { liveAllowed } from '@/lib/meta';
 import { canTransition } from '@/lib/status';
 import { normalizeRules } from '@/lib/rules/wastage';
@@ -88,6 +89,13 @@ export async function syncCatalogAction(formData: FormData) {
     const c = await syncBrandCatalog(brand);
     await audit({ userId: user.id, brandId: brand.id, action: 'shopify_sync', entityType: 'brand', entityId: brand.id, detail: c });
     msg = `Synced ${c.seen} products: ${c.created} new, ${c.updated} updated, ${c.removed} no longer in Shopify`;
+    // New or changed products get their 5 ad texts written straight away (a few per sync).
+    try {
+      const a = await autoCopyForCatalog(brand);
+      if (a.products) msg += `. Wrote ad texts for ${a.products} product(s)${a.remaining ? `; ${a.remaining} more on the next sync` : ''}`;
+    } catch (e) {
+      msg += `. Ad texts not written: ${(e as Error).message}`;
+    }
   } catch (err) {
     back(path, (err as Error).message, 'err');
   }
