@@ -342,6 +342,8 @@ export type LaunchRowInput = {
   gender: 'all' | 'male' | 'female';
   /** Use only this approved copy; empty = every approved copy for the product and language, in turn. */
   copyId?: string | null;
+  /** Exact Meta targeting picked for this ad set (overrides the interest group) */
+  items?: Array<{ id: string; name: string; type: string; path?: string; size?: number | null }>;
 };
 
 export type LaunchInput = {

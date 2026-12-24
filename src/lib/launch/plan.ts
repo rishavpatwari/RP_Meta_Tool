@@ -1,4 +1,4 @@
-import { normalizeSettings, settingsErrors, settingsWarnings, textOptions, type LaunchSettings, type TargetItem } from './settings';
+import { cleanItems, normalizeSettings, settingsErrors, settingsWarnings, textOptions, type LaunchSettings, type TargetItem } from './settings';
 import type { LaunchInput, LaunchMap, LaunchRowInput } from '@/db/schema';
 import { IN_REGION_KEYS, type GeoSpec } from '../meta/types';
 
@@ -148,13 +148,16 @@ export function planLaunch(input: LaunchInput, ctx: PlanContext): LaunchPlan {
   // Campaign names start with the brand code, so a shared ad account can still be split by brand.
   const settings = normalizeSettings(input.settings, normalizeSettings(ctx.launchDefaults));
   const cbo = settings.campaign.budgetMode === 'cbo';
+  // Under CBO with no campaign budget typed, the ad set budgets add up to the campaign's.
+  if (cbo && !(settings.campaign.campaignBudget > 0)) settings.campaign.campaignBudget = input.rows.reduce((n, r) => n + (r.dailyBudget || 0), 0);
   const typed = input.campaignName.trim();
   const campaignName = !typed || typed.toUpperCase().startsWith(`${ctx.brandCode.toUpperCase()} `) ? typed : `${ctx.brandCode} | ${typed}`;
   if (!campaignName) campaignErrors.push('Give the campaign a name');
   if (!input.rows.length) campaignErrors.push('Add at least one ad set');
   if (input.rows.length > 50) campaignErrors.push('At most 50 ad sets per launch');
   campaignErrors.push(...settingsErrors(settings, input.rows.length));
-  const campaignWarnings = settingsWarnings(settings);
+  const perAdset = input.rows.length ? input.rows.reduce((n, r) => n + (r.dailyBudget || 0), 0) / input.rows.length : 0;
+  const campaignWarnings = settingsWarnings(settings, input.rows.length, perAdset);
 
   const usedNames = new Set<string>();
   const rows: PlannedRow[] = input.rows.map(r => {
@@ -163,8 +166,14 @@ export function planLaunch(input: LaunchInput, ctx: PlanContext): LaunchPlan {
     const product = ctx.products.get(r.productId);
     const { geo, label, errors: geoErrors } = geoFor(r);
     errors.push(...geoErrors);
-    const ig = r.interestGroupId ? ctx.interestGroups.get(r.interestGroupId) ?? null : null;
-    if (r.interestGroupId && !ig) errors.push('The interest group was removed');
+    const pickedTargets = cleanItems(r.items);
+    // Targeting picked in the detailed targeting picker wins over the interest group.
+    const ig = pickedTargets.length
+      ? { id: 'picked', name: pickedTargets.length === 1 ? pickedTargets[0].name : `${pickedTargets[0].name} +${pickedTargets.length - 1}`, keywords: [], items: pickedTargets }
+      : r.interestGroupId
+        ? ctx.interestGroups.get(r.interestGroupId) ?? null
+        : null;
+    if (!pickedTargets.length && r.interestGroupId && !ig) errors.push('The interest group was removed');
     if (!product) {
       return {
         key: r.key, name: '(no product)', input: r, productTitle: '', link: null, geo, geoLabel: label, interestGroup: ig,

@@ -9,6 +9,8 @@ import { loadPlanContext } from '@/lib/launch/run';
 import { planLaunch } from '@/lib/launch/plan';
 import { launchAction } from '@/app/actions';
 import { Flash, type SearchParams } from '@/components/ui';
+import { LaunchEditSettings, RowTargeting } from '@/components/launch-edit';
+import { cleanItems } from '@/lib/launch/settings';
 
 const STATES = Object.keys(IN_REGION_KEYS).sort();
 
@@ -29,7 +31,9 @@ export default async function LaunchPage({ params, searchParams }: { params: Pro
   const [account] = launch.adAccountId ? await db.select().from(adAccounts).where(eq(adAccounts.id, launch.adAccountId)).limit(1) : [];
   const languages = brand.languages.length ? brand.languages : ['English', 'Hindi'];
   const routes = Array.from(new Set(ctx.assets.map(a => a.route).filter((r): r is string => !!r))).sort();
-  const editable = canEdit(role) && launch.status !== 'building';
+  // A build that stopped without finishing (a closed tab, a server restart) must not lock the page.
+  const stuck = launch.status === 'building' && launch.updatedAt.getTime() < Date.now() - 5 * 60_000;
+  const editable = canEdit(role) && (launch.status !== 'building' || stuck);
   const canBuild = (role === 'admin' || role === 'reviewer') && (launch.mode === 'demo' || role === 'admin');
   const built = !!launch.map.campaignId;
   const builtIds = [launch.map.campaignId, ...Object.values(launch.map.adsets ?? {}), ...Object.values(launch.map.ads ?? {})].filter(Boolean) as string[];
@@ -44,7 +48,19 @@ export default async function LaunchPage({ params, searchParams }: { params: Pro
         {plan.counts.alreadyBuilt ? ` · ${plan.counts.alreadyBuilt} already built` : ''} · everything is created paused
       </p>
       <Flash searchParams={searchParams} />
+      {launch.status === 'building' && !stuck && <div className="warn">Building now. This page unlocks when it finishes; reload in a minute.</div>}
       {plan.campaignErrors.map(e => <div key={e} className="flash err">{e}</div>)}
+      {(() => {
+        // Meta's refusals from the last Validate or Build, at the top where they're seen.
+        const start = launch.log.map(l => l.text).findLastIndex(t => /^(Validate|Build) started/.test(t));
+        const last = start >= 0 ? launch.log.slice(start).filter(l => l.level !== 'info' && !/^Build finished|^Validate found problems/.test(l.text)) : [];
+        return last.length ? (
+          <div className="panel small">
+            <b>From the last {launch.log[start].text.startsWith('Build') ? 'Build' : 'Validate'}:</b>
+            <ul className="ql-log">{last.slice(0, 30).map((l, i) => <li key={i} className={l.level}>{l.text}</li>)}</ul>
+          </div>
+        ) : null;
+      })()}
       {plan.campaignWarnings.map(w => <div key={w} className="warn">{w}</div>)}
       <div className="panel small" style={{ display: 'flex', gap: 18, flexWrap: 'wrap', alignItems: 'center' }}>
         <span><b>Budget:</b> {plan.settings.campaign.budgetMode === 'cbo' ? `Campaign budget (CBO) ₹${plan.settings.campaign.campaignBudget.toLocaleString('en-IN')} a day; the ad sets carry no budget of their own, so the ad set budget boxes below are ignored` : 'Ad set budgets (ABO), as in each ad set below'}</span>
@@ -75,6 +91,15 @@ export default async function LaunchPage({ params, searchParams }: { params: Pro
               </div>
             </div>
           </div>
+
+          <LaunchEditSettings
+            initial={plan.settings}
+            adsetCount={plan.rows.length}
+            perAdsetTotal={plan.rows.reduce((n, r) => n + (r.input.dailyBudget || 0), 0)}
+            brand={brand.slug}
+            accountId={launch.adAccountId ?? ''}
+            campaignBuilt={built}
+          />
 
           {plan.rows.map((r, i) => {
             const k = r.key;
@@ -109,16 +134,19 @@ export default async function LaunchPage({ params, searchParams }: { params: Pro
                       </select>
                     </div>
                   )}
-                  <div style={{ flex: 2, minWidth: 180 }}>
-                    <label>Interest group</label>
-                    <select name={`row_${k}_interestGroupId`} defaultValue={row.interestGroupId ?? ''}>
-                      <option value="">Broad (no interests)</option>
-                      {groups.filter(g => g.keywords.length).map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
-                    </select>
-                  </div>
+                  <RowTargeting
+                    rowKey={k}
+                    brand={brand.slug}
+                    accountId={launch.adAccountId ?? ''}
+                    groups={groups.filter(g => g.keywords.length || g.items?.length).map(g => ({ id: g.id, name: g.name, items: g.items ?? [] }))}
+                    groupId={row.interestGroupId ?? ''}
+                    items={cleanItems(row.items)}
+                    theme={row.route ?? `Ad set ${i + 1}`}
+                    disabled={!editable || r.built}
+                  />
                 </div>
                 <div className="row">
-                  <div style={{ flex: 1 }}><label>Daily budget (₹)</label><input type="number" name={`row_${k}_dailyBudget`} defaultValue={row.dailyBudget} min={89} /></div>
+                  <div style={{ flex: 1 }}><label>Daily budget (₹){plan.settings.campaign.budgetMode === 'cbo' ? ' (not used under CBO)' : ''}</label><input type="number" name={`row_${k}_dailyBudget`} defaultValue={row.dailyBudget} min={0} /></div>
                   <div style={{ flex: 1 }}><label>Ads</label><input type="number" name={`row_${k}_adsCount`} defaultValue={row.adsCount} min={1} max={10} /></div>
                   <div style={{ flex: 1 }}><label>Age from</label><input type="number" name={`row_${k}_ageMin`} defaultValue={row.ageMin} min={18} max={65} /></div>
                   <div style={{ flex: 1 }}><label>Age to</label><input type="number" name={`row_${k}_ageMax`} defaultValue={row.ageMax} min={18} max={65} /></div>
@@ -146,7 +174,7 @@ export default async function LaunchPage({ params, searchParams }: { params: Pro
                   <div className="small"><b>{r.name}</b></div>
                   {r.errors.map(e => <div key={e} className="flash err" style={{ margin: '6px 0', padding: '6px 10px' }}>{e}</div>)}
                   {r.warnings.map(w => <div key={w} className="warn">{w}</div>)}
-                  {r.interestGroup && <div className="small muted">Interests: {r.interestGroup.keywords.join(', ')}</div>}
+                  {r.interestGroup && <div className="small muted">Interests: {r.interestGroup.items?.length ? r.interestGroup.items.map(x => x.name).join(', ') : r.interestGroup.keywords.join(', ')}</div>}
                   {r.ads.length > 0 && (
                     <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', marginTop: 8 }}>
                       {r.ads.map(ad => (
@@ -205,11 +233,11 @@ export default async function LaunchPage({ params, searchParams }: { params: Pro
               <button name="op" value="save">Save and preview</button>
               <button name="op" value="validate">Validate (creates nothing)</button>
               {canBuild && (
-                <button name="op" value="build" className="primary" disabled={!plan.buildable}>
+                <button name="op" value="build" className="primary">
                   {built ? 'Build the rest (paused)' : 'Build (paused)'}
                 </button>
               )}
-              {!plan.buildable && <span className="small muted">Fix the errors above to build.</span>}
+              <span className="small muted">Every button saves your changes first. Build checks with Meta again before it creates anything.</span>
             </div>
           )}
         </fieldset>

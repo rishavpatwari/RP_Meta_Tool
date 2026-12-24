@@ -1,5 +1,6 @@
 'use server';
 
+import { cleanItems, normalizeSettings } from '@/lib/launch/settings';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { and, eq, isNull, or } from 'drizzle-orm';
@@ -505,7 +506,14 @@ function rowsFromForm(formData: FormData): LaunchRowInput[] {
       adsCount: Math.round(num('adsCount', 4)),
       ageMin: Math.round(num('ageMin', 25)),
       ageMax: Math.round(num('ageMax', 60)),
-      gender: gender === 'male' || gender === 'female' ? gender : 'all'
+      gender: gender === 'male' || gender === 'female' ? gender : 'all',
+      items: (() => {
+        try {
+          return cleanItems(JSON.parse(f('items') || '[]'));
+        } catch {
+          return [];
+        }
+      })()
     };
   });
 }
@@ -570,7 +578,26 @@ export async function launchAction(formData: FormData) {
     redirect(`/b/${brand.slug}/launch/${copy.id}?ok=${encodeURIComponent('Live copy made. Nothing is in Meta yet: press Validate, then Build (paused).')}`);
   }
   // Every button first saves the form, so nothing typed is lost.
-  let rows: LaunchRowInput[] = rowsFromForm(formData).map(r => ({ ...r, copyId: launch.input.rows.find(x => x.key === r.key)?.copyId ?? null }));
+  let rows: LaunchRowInput[] = rowsFromForm(formData).map(r => {
+    const old = launch.input.rows.find(x => x.key === r.key);
+    // A built ad set's targeting can't change (its fields are locked), so keep what it was built with.
+    const locked = !!launch.map.adsets?.[r.key] || !formData.has(`row_${r.key}_interestGroupId`);
+    return {
+      ...r,
+      copyId: old?.copyId ?? null,
+      interestGroupId: locked ? old?.interestGroupId ?? null : r.interestGroupId,
+      items: locked ? old?.items ?? [] : r.items?.length ? r.items : undefined
+    };
+  });
+  // Every Ads Manager setting from the settings panel (budget type, bid, placements, attribution…).
+  let settings = launch.input.settings;
+  if (formData.has('settings')) {
+    try {
+      settings = normalizeSettings(JSON.parse(str(formData.get('settings'))), normalizeSettings(launch.input.settings ?? {}));
+    } catch {
+      /* keep the saved settings */
+    }
+  }
   if (op === 'add') {
     const last = rows.at(-1);
     rows = [...rows, { ...(last ?? newRow('x')), key: crypto.randomUUID().replace(/-/g, '').slice(0, 8) }];
@@ -629,6 +656,7 @@ export async function launchAction(formData: FormData) {
   }
   const input = {
     ...launch.input,
+    settings,
     campaignName: launch.map.campaignId ? launch.input.campaignName : str(formData.get('campaignName')).slice(0, 200),
     urlTags: str(formData.get('urlTags')).slice(0, 500),
     rows
@@ -649,13 +677,23 @@ export async function launchAction(formData: FormData) {
   if (op === 'build') {
     if (role !== 'admin' && role !== 'reviewer') back(path, 'Only a reviewer or admin can build', 'err');
     if (launch.mode === 'live' && role !== 'admin') back(path, 'Only an admin can build in live Meta', 'err');
-    if (launch.mode === 'live' && changed) back(path, 'You changed the launch; press Validate again before building in live Meta', 'err');
-    if (launch.mode === 'live' && !launch.validatedAt && launch.status !== 'partial') back(path, 'Press Validate first; live builds need a passed check', 'err');
+    // Build checks first by itself when anything changed since the last check, so there's no "validate first" loop.
+    if (changed || !launch.validatedAt) {
+      const v = await validateLaunch(brand, { ...launch, input, map: launch.map });
+      if (!v.ok) {
+        revalidatePath(path);
+        back(path, 'Nothing was created: the check found problems (see the red lines and the log). Fix them here and press Build again.', 'err');
+      }
+    }
     let msg: string;
     try {
       const r = await buildLaunch(brand, id);
       await audit({ userId: user.id, brandId: brand.id, action: 'launch_build', entityType: 'launch', entityId: id, detail: r });
-      msg = `${r.doneAds} of ${r.total} ads exist, all paused${r.failures ? `. ${r.failures} problem(s); press Build again to retry` : ''}`;
+      if (r.refused) {
+        revalidatePath(path);
+        back(path, `Meta refused ${r.refused} ad set(s), so no ad set was created (the paused campaign is kept and reused). The reason is in red above. Change it and press Build again.`, 'err');
+      }
+      msg = `${r.doneAds} of ${r.total} ads exist, all paused${r.failures ? `. ${r.failures} problem(s), shown in red above; press Build again to retry them` : ''}`;
     } catch (e) {
       back(path, (e as Error).message, 'err');
     }

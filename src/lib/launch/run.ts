@@ -4,7 +4,7 @@ import { adAccounts, assets, brands, copyVariants, interestGroups, launches, pro
 import { getStorage } from '../storage';
 import { accountCtx, providerFor, type AdsProvider, type AccountCtx } from '../meta';
 import { planLaunch, type LaunchPlan, type PlanContext } from './plan';
-import { cleanItems, enhancementDiff, type TargetItem } from './settings';
+import { cleanItems, dropDeprecatedPlacement, enhancementDiff, type LaunchSettings, type TargetItem } from './settings';
 
 type Brand = typeof brands.$inferSelect;
 type Launch = typeof launches.$inferSelect;
@@ -61,10 +61,61 @@ async function resolveInterestsFor(provider: AdsProvider, acct: AccountCtx, keyw
   if (!keywords.length) return [];
   const res = await provider.resolveInterests(acct, keywords);
   const missing = res.filter(r => !r.id).map(r => r.keyword);
-  if (missing.length) log.push(line('warn', `No exact Meta interest for: ${missing.join(', ')} (left out; pick one with the interest search)`));
+  if (missing.length) log.push(line('warn', `No exact Meta interest for: ${missing.join(', ')} (left out; pick Meta's own with Detailed targeting on this ad set)`));
   const swapped = res.filter(r => r.id && r.name && r.name.toLowerCase() !== r.keyword.toLowerCase());
   if (swapped.length) log.push(line('warn', `Closest Meta interest used: ${swapped.map(r => `${r.keyword} → ${r.name}`).join('; ')}`));
   return res.filter(r => r.id).map(r => ({ id: r.id!, name: r.name ?? r.keyword }));
+}
+
+
+type PlanRow = LaunchPlan['rows'][number];
+
+/**
+ * Checks (validateOnly) or creates one ad set. When Meta refuses a placement it has retired,
+ * the placement is taken out of the launch's settings (saved, so it sticks) and the ad set is
+ * tried again, so one retired placement never stops the whole launch.
+ */
+async function adsetCall(
+  provider: AdsProvider,
+  acct: AccountCtx,
+  launchId: string,
+  st: { settings: LaunchSettings },
+  r: PlanRow,
+  campaignId: string,
+  targeting: { interests: Array<{ id: string; name: string }>; items: TargetItem[]; narrow: TargetItem[] },
+  log: LogLine[],
+  validateOnly: boolean
+): Promise<string> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await provider.createAdSet(
+        acct,
+        { name: r.name, campaignId, dailyBudget: r.input.dailyBudget, geo: r.geo, ageMin: r.input.ageMin, ageMax: r.input.ageMax, gender: r.input.gender, ...targeting, settings: st.settings },
+        { validateOnly }
+      );
+    } catch (e) {
+      const fix = attempt < 4 ? dropDeprecatedPlacement(st.settings, (e as Error).message) : null;
+      if (!fix) throw e;
+      st.settings = fix.settings;
+      const [cur] = await db.select({ input: launches.input }).from(launches).where(eq(launches.id, launchId)).limit(1);
+      if (cur) await db.update(launches).set({ input: { ...cur.input, settings: fix.settings } }).where(eq(launches.id, launchId));
+      log.push(line('warn', `Meta no longer allows the ${fix.dropped} placement, so I took it out of this launch and tried again`));
+    }
+  }
+}
+
+/** Interests for one ad set: the exact picked items, or the group's words looked up in Meta (once per run). */
+async function targetingFor(provider: AdsProvider, acct: AccountCtx, plan: LaunchPlan, r: PlanRow, log: LogLine[], cache: Map<string, Awaited<ReturnType<typeof resolveInterestsFor>>>) {
+  const items = r.interestGroup?.items ?? [];
+  const words = items.length ? [] : r.interestGroup?.keywords ?? [];
+  const k = words.join('|');
+  if (!cache.has(k)) {
+    const sub: LogLine[] = [];
+    cache.set(k, await resolveInterestsFor(provider, acct, words, sub));
+    for (const l of sub) log.push({ ...l, text: `${r.input.route ?? r.name}: ${l.text}` });
+  }
+  if (!cache.has('__narrow')) cache.set('__narrow', (await narrowFor(provider, acct, plan, log)) as never);
+  return { interests: cache.get(k)!, items, narrow: cache.get('__narrow') as unknown as TargetItem[] };
 }
 
 /** Asks Meta (or the demo account) to check the campaign and every ad set without creating anything. */
@@ -89,23 +140,18 @@ export async function validateLaunch(brand: Brand, launch: Launch) {
       ok = false;
       log.push(line('error', `Campaign: ${(e as Error).message}`));
     }
+    const st = { settings: plan.settings };
+    const cache = new Map();
+    // An existing campaign id is needed to check an ad set. Before the campaign exists, Build makes it
+    // (paused, empty) and checks every ad set with Meta before it creates any of them.
+    const campaignId = launch.map.campaignId ?? (launch.mode === 'demo' ? 'demo_check' : '');
+    if (!campaignId) log.push(line('info', `The ${plan.rows.length} ad set(s) are checked with Meta when you press Build, before any of them is created`));
     for (const r of plan.rows) {
+      if (!campaignId) break;
+      if (launch.map.adsets?.[r.key]) continue;
       try {
-        const interests = await resolveInterestsFor(provider, acct, r.interestGroup?.items?.length ? [] : r.interestGroup?.keywords ?? [], log);
-        const narrow = await narrowFor(provider, acct, plan, log);
-        const items = r.interestGroup?.items ?? [];
-        // An existing campaign id is needed to check an ad set; before the campaign exists, the demo id stands in.
-        const campaignId = launch.map.campaignId ?? (launch.mode === 'demo' ? 'demo_check' : '');
-        if (campaignId) {
-          await provider.createAdSet(
-            acct,
-            { name: r.name, campaignId, dailyBudget: r.input.dailyBudget, geo: r.geo, ageMin: r.input.ageMin, ageMax: r.input.ageMax, gender: r.input.gender, interests, items, narrow, settings: plan.settings },
-            { validateOnly: true }
-          );
-          log.push(line('info', `Ad set "${r.name}": Meta check passed`));
-        } else {
-          log.push(line('info', `Ad set "${r.name}": checked fully once the campaign exists`));
-        }
+        await adsetCall(provider, acct, launch.id, st, r, campaignId, await targetingFor(provider, acct, plan, r, log, cache), log, true);
+        log.push(line('info', `Ad set "${r.name}": Meta check passed`));
       } catch (e) {
         ok = false;
         log.push(line('error', `Ad set "${r.name}": ${(e as Error).message}`));
@@ -126,11 +172,11 @@ export async function validateLaunch(brand: Brand, launch: Launch) {
  * so pressing Build again carries on where it stopped and never makes a second copy.
  */
 export async function buildLaunch(brand: Brand, launchId: string) {
-  // Only one build at a time per launch (a stuck "building" frees itself after 15 minutes).
+  // Only one build at a time per launch (a stuck "building" frees itself after 5 minutes).
   const claimed = await db
     .update(launches)
     .set({ status: 'building', updatedAt: new Date() })
-    .where(and(eq(launches.id, launchId), or(ne(launches.status, 'building'), lt(launches.updatedAt, new Date(Date.now() - 15 * 60_000)))))
+    .where(and(eq(launches.id, launchId), or(ne(launches.status, 'building'), lt(launches.updatedAt, new Date(Date.now() - 5 * 60_000)))))
     .returning();
   if (!claimed.length) throw new Error('This launch is already building');
   const launch = claimed[0];
@@ -154,6 +200,7 @@ export async function buildLaunch(brand: Brand, launchId: string) {
   let failures = 0;
   let made = 0;
   let checkedFeatures = false;
+  let precheckRefused = 0;
 
   try {
     if (!map.campaignId) {
@@ -162,24 +209,29 @@ export async function buildLaunch(brand: Brand, launchId: string) {
       made++;
       log.push(line('info', `Campaign created (paused): ${map.campaignId}`));
     }
+    const st = { settings: plan.settings };
+    const cache = new Map();
+    // Check every ad set still to be made with Meta first, so a refusal stops the build
+    // before anything but the (paused, empty) campaign exists.
+    const precheck: string[] = [];
     for (const r of plan.rows) {
+      if (map.adsets[r.key]) continue;
+      try {
+        await adsetCall(provider, acct, launch.id, st, r, map.campaignId!, await targetingFor(provider, acct, plan, r, log, cache), log, true);
+      } catch (e) {
+        precheck.push(`Ad set "${r.name}": ${(e as Error).message}`);
+      }
+    }
+    precheckRefused = precheck.length;
+    if (precheck.length) {
+      failures += precheck.length;
+      for (const p of precheck) log.push(line('error', p));
+      log.push(line('error', 'Meta refused the ad set(s) above, so no ad set was created. Change them here and press Build again; the campaign is reused.'));
+    }
+    for (const r of precheck.length ? [] : plan.rows) {
       try {
         if (!map.adsets[r.key]) {
-          const interests = await resolveInterestsFor(provider, acct, r.interestGroup?.items?.length ? [] : r.interestGroup?.keywords ?? [], log);
-          const narrow = await narrowFor(provider, acct, plan, log);
-          map.adsets[r.key] = await provider.createAdSet(acct, {
-            narrow,
-            items: r.interestGroup?.items ?? [],
-            settings: plan.settings,
-            name: r.name,
-            campaignId: map.campaignId!,
-            dailyBudget: r.input.dailyBudget,
-            geo: r.geo,
-            ageMin: r.input.ageMin,
-            ageMax: r.input.ageMax,
-            gender: r.input.gender,
-            interests
-          });
+          map.adsets[r.key] = await adsetCall(provider, acct, launch.id, st, r, map.campaignId!, await targetingFor(provider, acct, plan, r, log, cache), log, false);
           await saveMap();
           made++;
           log.push(line('info', `Ad set created (paused): ${r.name}`));
@@ -209,7 +261,7 @@ export async function buildLaunch(brand: Brand, launchId: string) {
             const { creativeId, adId, note } = await provider.createAd(acct, {
               texts: ad.texts,
               cards,
-              settings: plan.settings,
+              settings: st.settings,
               name: ad.name,
               adsetId: map.adsets[r.key],
               imageHash: map.images[imgKey],
@@ -230,7 +282,7 @@ export async function buildLaunch(brand: Brand, launchId: string) {
             if (!checkedFeatures) {
               checkedFeatures = true;
               try {
-                const diff = enhancementDiff(plan.settings, await provider.creativeFeaturesOf(acct, creativeId));
+                const diff = enhancementDiff(st.settings, await provider.creativeFeaturesOf(acct, creativeId));
                 log.push(diff.length ? line('warn', `Advantage+ creative, read back from Meta: ${diff.join('; ')}`) : line('info', 'Advantage+ creative switches read back from Meta: as asked'));
               } catch (e) {
                 log.push(line('warn', `Couldn't read back the Advantage+ creative switches: ${(e as Error).message}`));
@@ -260,5 +312,5 @@ export async function buildLaunch(brand: Brand, launchId: string) {
     .update(launches)
     .set({ status, map, builtAt: status === 'built' ? new Date() : null, updatedAt: new Date() })
     .where(eq(launches.id, launch.id));
-  return { status, made, failures, doneAds, total };
+  return { status, made, failures, doneAds, total, refused: precheckRefused };
 }

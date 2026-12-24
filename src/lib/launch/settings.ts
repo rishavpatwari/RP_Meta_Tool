@@ -15,8 +15,9 @@ export const PLATFORMS = ['facebook', 'instagram', 'messenger', 'audience_networ
 export type Platform = (typeof PLATFORMS)[number];
 
 /**
- * Meta's position names per platform, with plain labels. Facebook "video feeds" is left out:
- * Meta's API (v23) refuses it as deprecated, and older launches drop it automatically.
+ * Meta's position names per platform, with plain labels. Facebook "video feeds" and Instagram
+ * "Explore" are left out: Meta's API (v23) refuses them as deprecated, and older launches drop
+ * them automatically. Anything else Meta retires is caught by the check at the start of Build.
  */
 export const POSITIONS: Record<Platform, Array<[string, string]>> = {
   facebook: [
@@ -33,7 +34,6 @@ export const POSITIONS: Record<Platform, Array<[string, string]>> = {
     ['stream', 'Feed'],
     ['story', 'Stories'],
     ['reels', 'Reels'],
-    ['explore', 'Explore'],
     ['explore_home', 'Explore home'],
     ['profile_feed', 'Profile feed'],
     ['ig_search', 'Search results']
@@ -211,7 +211,7 @@ export const DEFAULT_SETTINGS: LaunchSettings = {
     endTime: '',
     placements: 'advantage',
     platforms: ['facebook', 'instagram'],
-    positions: { facebook: ['feed', 'story', 'facebook_reels'], instagram: ['stream', 'story', 'reels', 'explore'], messenger: [], audience_network: [] },
+    positions: { facebook: ['feed', 'story', 'facebook_reels'], instagram: ['stream', 'story', 'reels'], messenger: [], audience_network: [] },
     narrowInterests: [],
     narrowItems: [],
     productSetId: ''
@@ -292,7 +292,12 @@ export function settingsErrors(st: LaunchSettings, adsetCount: number): string[]
     if (b === 'LOWEST_COST_WITH_MIN_ROAS' && !(roas > 0)) e.push(`${where}: enter the ROAS goal, like 2.5`);
   };
   if (st.campaign.budgetMode === 'cbo') {
-    if (!(st.campaign.campaignBudget >= 89 * Math.max(1, adsetCount))) e.push(`Campaign budget must be at least ₹${89 * Math.max(1, adsetCount)} a day for ${adsetCount} ad set(s) (about ₹89 each)`);
+    if (!(st.campaign.campaignBudget >= 89 * Math.max(1, adsetCount)))
+      e.push(
+        st.campaign.campaignBudget > 0
+          ? `The campaign budget is ₹${st.campaign.campaignBudget} a day; Meta needs at least ₹${89 * Math.max(1, adsetCount)} for ${adsetCount} ad sets (about ₹89 each)`
+          : `Enter the campaign daily budget (CBO); Meta needs at least ₹${89 * Math.max(1, adsetCount)} for ${adsetCount} ad sets`
+      );
     goal(st.campaign.bidStrategy, st.campaign.bidAmount, st.campaign.roasGoal, 'Campaign');
   } else goal(st.adset.bidStrategy, st.adset.bidAmount, st.adset.roasGoal, 'Ad sets');
   if (st.campaign.spendCap && st.campaign.spendCap < 100) e.push('Campaign spending limit must be at least ₹100');
@@ -308,8 +313,13 @@ export function settingsErrors(st: LaunchSettings, adsetCount: number): string[]
 }
 
 /** Notes worth seeing before a build; never blocking. */
-export function settingsWarnings(st: LaunchSettings): string[] {
+export function settingsWarnings(st: LaunchSettings, adsetCount = 0, perAdsetBudget = 0): string[] {
   const w: string[] = [];
+  const goal = st.campaign.budgetMode === 'cbo' ? st.campaign : st.adset;
+  const per = st.campaign.budgetMode === 'cbo' ? (adsetCount ? st.campaign.campaignBudget / adsetCount : 0) : perAdsetBudget;
+  if (goal.bidStrategy === 'COST_CAP' && goal.bidAmount && per && per < goal.bidAmount) {
+    w.push(`About ₹${Math.round(per)} a day per ad set is less than your ₹${goal.bidAmount} cost per purchase goal, so most ad sets can't get one sale a day; Meta may spend slowly. ${st.campaign.budgetMode === 'cbo' ? `₹${Math.ceil((goal.bidAmount * adsetCount) / 100) * 100} a day` : `₹${goal.bidAmount} per ad set`} would cover one sale a day each.`);
+  }
   if (st.adset.advantageAudience) w.push('Advantage+ audience is on: age above the minimum, gender and interests become suggestions Meta may go beyond');
   const strat = st.campaign.budgetMode === 'cbo' ? st.campaign.bidStrategy : st.adset.bidStrategy;
   if (strat === 'COST_CAP') w.push('A cost per result goal can make Meta spend less than the budget if the goal is low');
@@ -411,4 +421,37 @@ export function textOptions(copies: Array<{ primaryText: string; headline: strin
     titles: uniq(copies.map(c => c.headline)),
     descriptions: uniq(copies.map(c => c.description))
   };
+}
+
+const squash = (x: string) => x.toLowerCase().replace(/[^a-z]/g, '');
+
+/**
+ * Meta retires placements from time to time and then refuses any ad set that names one
+ * ("IG Explore placement is deprecated…", "Facebook video feeds placement is deprecated…").
+ * Given such a refusal, returns the settings without that placement, so the tool can retry by
+ * itself. If the placement can't be matched, it falls back to Advantage+ placements.
+ * Returns null when the message is not about a retired placement.
+ */
+export function dropDeprecatedPlacement(st: LaunchSettings, msg: string): { settings: LaunchSettings; dropped: string } | null {
+  const m = msg.match(/([A-Za-z][A-Za-z +_-]{1,60}?)\s+placements?\s+(is|are)\s+(deprecated|no longer|not supported)/i);
+  if (!m || st.adset.placements !== 'manual') return null;
+  const words = m[1].trim().replace(/^the\s+/i, '');
+  const platform: Platform | null = /^(ig|instagram)\b/i.test(words) ? 'instagram' : /^(fb|facebook)\b/i.test(words) ? 'facebook' : /^messenger\b/i.test(words) ? 'messenger' : /^audience/i.test(words) ? 'audience_network' : null;
+  const rest = squash(words.replace(/^(ig|instagram|fb|facebook|messenger|audience network)\b/i, ''));
+  const next = structuredClone(st);
+  const hits: string[] = [];
+  for (const p of platform ? [platform] : PLATFORMS) {
+    const keep = next.adset.positions[p].filter(k => {
+      const label = POSITIONS[p].find(([x]) => x === k)?.[1] ?? k;
+      const hit = rest.length >= 3 && (squash(k).includes(rest) || squash(label).includes(rest));
+      if (hit) hits.push(`${p === 'instagram' ? 'Instagram' : p === 'facebook' ? 'Facebook' : p} ${label}`);
+      return !hit;
+    });
+    next.adset.positions[p] = keep;
+  }
+  if (!hits.length) {
+    next.adset.placements = 'advantage';
+    return { settings: next, dropped: `${words} (switched to Advantage+ placements)` };
+  }
+  return { settings: next, dropped: hits.join(', ') };
 }

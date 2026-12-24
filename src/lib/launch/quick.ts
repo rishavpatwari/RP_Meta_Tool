@@ -237,7 +237,9 @@ export async function runQuickLaunch(
       launchId: launch.id,
       mode,
       log,
-      message: `${b.doneAds} of ${b.total} ads created, all paused${mode === 'demo' ? ' (demo account, nothing sent to Meta)' : ''}${b.failures ? `. ${b.failures} problem(s); open the launch to retry` : ''}`
+      message: b.refused
+        ? `Meta refused ${b.refused} ad set(s), so no ad set was created (only the paused, empty campaign). Open the launch, change what's in red and press Build again.`
+        : `${b.doneAds} of ${b.total} ads created, all paused${mode === 'demo' ? ' (demo account, nothing sent to Meta)' : ''}${b.failures ? `. ${b.failures} problem(s); open the launch to change them and press Build again` : ''}`
     };
   } catch (e) {
     return { ok: false, launchId: launch.id, mode, log, message: (e as Error).message };
