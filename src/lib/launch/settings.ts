@@ -455,3 +455,30 @@ export function dropDeprecatedPlacement(st: LaunchSettings, msg: string): { sett
   }
   return { settings: next, dropped: hits.join(', ') };
 }
+
+/** The cost per purchase goal (or bid cap) the launch aims at, in ₹; 0 when it has none. */
+export function costGoal(st: LaunchSettings): number {
+  const c = st.campaign.budgetMode === 'cbo' ? st.campaign : st.adset;
+  return c.bidStrategy === 'COST_CAP' || c.bidStrategy === 'LOWEST_COST_WITH_BID_CAP' ? c.bidAmount || 0 : 0;
+}
+
+/**
+ * Budget helper: how many ad sets a daily budget can carry at the cost per purchase goal.
+ * One sale a day per ad set is the floor; about 7 a day (50 a week) is what Meta needs to finish learning.
+ */
+export function budgetAdvice(total: number, adsets: number, goal: number): { tone: 'ok' | 'warn'; lines: string[] } | null {
+  if (!(total > 0) || !(adsets > 0)) return null;
+  const per = Math.floor(total / adsets);
+  const rs = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`;
+  if (!(goal > 0)) return { tone: 'ok', lines: [`${rs(per)} a day per ad set. Set a cost per purchase goal to see how many sales that can buy.`] };
+  const carry = Math.max(1, Math.floor(total / goal));
+  const lines: string[] = [];
+  if (per >= goal) {
+    lines.push(`${rs(per)} a day per ad set: about ${(per / goal).toFixed(1)} sales a day each at your ${rs(goal)} goal.`);
+    if (per < goal * 7) lines.push(`Meta learns fastest at about 50 sales a week per ad set (${rs(goal * 7)} a day each). ${rs(total)} carries ${Math.max(1, Math.floor(total / (goal * 7)))} ad set(s) at that pace.`);
+    return { tone: 'ok', lines };
+  }
+  lines.push(`${rs(per)} a day per ad set is less than your ${rs(goal)} goal, so most ad sets can't get one sale a day.`);
+  lines.push(`${rs(total)} carries about ${carry} ad set(s) at one sale a day each, or ${rs(goal * adsets)} a day keeps all ${adsets}.`);
+  return { tone: 'warn', lines };
+}

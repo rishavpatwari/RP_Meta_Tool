@@ -555,6 +555,39 @@ export async function createLaunchAction(formData: FormData) {
   redirect(`${path}/${l.id}`);
 }
 
+/** Copies a launch (themes, interests, budgets, every setting) to a new draft, for the same or another product. Nothing is built. */
+export async function duplicateLaunchAction(formData: FormData) {
+  const { user, brand, role } = await requireBrand(str(formData.get('brand')));
+  const id = str(formData.get('id'));
+  const path = `/b/${brand.slug}/launch/${id}`;
+  if (!canEdit(role)) back(path, 'Your role can only view', 'err');
+  const [launch] = await db.select().from(launches).where(and(eq(launches.id, id), eq(launches.brandId, brand.id))).limit(1);
+  if (!launch) back(`/b/${brand.slug}/launch`, 'Launch not found', 'err');
+  const productId = str(formData.get('productId'));
+  let product: { id: string; title: string } | undefined;
+  if (productId) {
+    [product] = await db.select({ id: products.id, title: products.title }).from(products).where(and(eq(products.id, productId), eq(products.brandId, brand.id), isNull(products.removedAt))).limit(1);
+    if (!product) back(path, 'Pick a product of this brand', 'err');
+  }
+  const newKey = () => crypto.randomUUID().replace(/-/g, '').slice(0, 8);
+  const rows: LaunchRowInput[] = launch.input.rows.map(r => {
+    const other = !!product && product.id !== r.productId;
+    // A text written for one product doesn't fit another, so the copy uses that product's approved texts.
+    return { ...r, key: newKey(), productId: product?.id ?? r.productId, copyId: other ? null : r.copyId ?? null };
+  });
+  const base = launch.input.campaignName.replace(/\s*\(copy( \d+)?\)$/i, '');
+  const input = { ...launch.input, campaignName: `${base} (copy)`.slice(0, 200), rows };
+  const [acc] = launch.adAccountId ? await db.select().from(adAccounts).where(eq(adAccounts.id, launch.adAccountId)).limit(1) : [];
+  const mode = launch.mode === 'live' && acc && liveAllowed(acc) ? 'live' : 'demo';
+  const [copy] = await db.insert(launches).values({ brandId: brand.id, adAccountId: launch.adAccountId, mode, input, createdBy: user.id }).returning({ id: launches.id });
+  await audit({ userId: user.id, brandId: brand.id, action: 'launch_duplicate', entityType: 'launch', entityId: copy.id, detail: { from: id, productId: product?.id ?? null } });
+  redirect(
+    `/b/${brand.slug}/launch/${copy.id}?ok=${encodeURIComponent(
+      `Copied ${rows.length} ad sets with their themes, interests and settings${product ? ` to ${product.title}` : ''}. Nothing is in Meta yet. Each ad set uses this product's images from the same folder name; any folder without images shows in red until you upload them.`
+    )}`
+  );
+}
+
 export async function launchAction(formData: FormData) {
   const { user, brand, role } = await requireBrand(str(formData.get('brand')));
   const id = str(formData.get('id'));

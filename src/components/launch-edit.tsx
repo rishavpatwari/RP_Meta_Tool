@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { LaunchSettingsForm } from '@/components/launch-settings';
 import { TargetingPicker } from '@/components/targeting-picker';
 import { saveTargetGroupAction } from '@/app/quick-launch-actions';
-import { TARGET_TYPE_LABEL, type LaunchSettings, type TargetItem } from '@/lib/launch/settings';
+import { TARGET_TYPE_LABEL, budgetAdvice, costGoal, type LaunchSettings, type TargetItem } from '@/lib/launch/settings';
 
 /** Every Ads Manager setting of a saved launch, editable after a Check or a failed Build. Posts as one hidden field. */
 export function LaunchEditSettings(props: { initial: LaunchSettings; adsetCount: number; perAdsetTotal: number; brand: string; accountId: string; campaignBuilt: boolean }) {
@@ -29,6 +29,10 @@ export function LaunchEditSettings(props: { initial: LaunchSettings; adsetCount:
           <small>Meta moves it between the {props.adsetCount} ad sets; the ad set budget boxes below are not used</small>
         </label>
       )}
+      {(() => {
+        const adv = budgetAdvice(cbo ? st.campaign.campaignBudget || props.perAdsetTotal : props.perAdsetTotal, props.adsetCount, costGoal(st));
+        return adv ? <div className={adv.tone === 'warn' ? 'warn small' : 'small muted'} style={{ marginBottom: 10 }}><b>Budget check: </b>{adv.lines.join(' ')}</div> : null;
+      })()}
       <LaunchSettingsForm value={st} onChange={setSt} adsetCount={props.adsetCount} brand={props.brand} accountId={props.accountId} />
       <input type="hidden" name="settings" value={JSON.stringify(st)} />
     </div>

@@ -7,7 +7,7 @@ import { canEdit, requireBrand } from '@/lib/auth';
 import { IN_REGION_KEYS } from '@/lib/meta';
 import { loadPlanContext } from '@/lib/launch/run';
 import { planLaunch } from '@/lib/launch/plan';
-import { launchAction } from '@/app/actions';
+import { duplicateLaunchAction, launchAction } from '@/app/actions';
 import { Flash, type SearchParams } from '@/components/ui';
 import { LaunchEditSettings, RowTargeting } from '@/components/launch-edit';
 import { cleanItems } from '@/lib/launch/settings';
@@ -66,8 +66,19 @@ export default async function LaunchPage({ params, searchParams }: { params: Pro
         <span><b>Budget:</b> {plan.settings.campaign.budgetMode === 'cbo' ? `Campaign budget (CBO) ₹${plan.settings.campaign.campaignBudget.toLocaleString('en-IN')} a day; the ad sets carry no budget of their own, so the ad set budget boxes below are ignored` : 'Ad set budgets (ABO), as in each ad set below'}</span>
         <span><b>Bid:</b> {(() => { const c = plan.settings.campaign.budgetMode === 'cbo' ? plan.settings.campaign : plan.settings.adset; return c.bidStrategy === 'COST_CAP' ? `Cost per result goal ₹${c.bidAmount}` : c.bidStrategy === 'LOWEST_COST_WITH_BID_CAP' ? `Bid cap ₹${c.bidAmount}` : c.bidStrategy === 'LOWEST_COST_WITH_MIN_ROAS' ? `ROAS goal ${c.roasGoal}` : 'Highest volume'; })()}</span>
         <span><b>Advantage+ creative edits on:</b> {Object.entries(plan.settings.ad.enhancements).filter(([, v]) => v).map(([k]) => k.replace(/_/g, ' ')).join(', ') || 'none'}</span>
+        {canEdit(role) && (
+          <form action={duplicateLaunchAction} style={{ display: 'flex', gap: 6, alignItems: 'center', marginLeft: 'auto' }}>
+            <input type="hidden" name="brand" value={brand.slug} />
+            <input type="hidden" name="id" value={launch.id} />
+            <select name="productId" defaultValue="" style={{ maxWidth: 260 }} aria-label="Product for the copy">
+              <option value="">Same product</option>
+              {productList.map(p => <option key={p.id} value={p.id}>{p.title}</option>)}
+            </select>
+            <button>Duplicate launch</button>
+          </form>
+        )}
         {launch.mode === 'demo' && canBuild && role === 'admin' && (
-          <form action={launchAction} style={{ marginLeft: 'auto' }}>
+          <form action={launchAction}>
             <input type="hidden" name="brand" value={brand.slug} />
             <input type="hidden" name="id" value={launch.id} />
             <button name="op" value="copylive" className="primary">Copy to live Meta (paused)</button>

@@ -5,7 +5,7 @@ import { launchTextsAction, quickLaunchAction, saveLaunchDefaultsAction, saveTar
 import type { AutoCopy } from '@/lib/services/auto-copy';
 import { LaunchSettingsForm, InterestSearch } from '@/components/launch-settings';
 import { TargetingPicker } from '@/components/targeting-picker';
-import { TARGET_TYPE_LABEL, type LaunchSettings, type TargetItem } from '@/lib/launch/settings';
+import { TARGET_TYPE_LABEL, budgetAdvice, costGoal, type LaunchSettings, type TargetItem } from '@/lib/launch/settings';
 import type { QuickLaunchResult } from '@/lib/launch/quick';
 
 type Product = { id: string; title: string; image: string | null; hasLink: boolean };
@@ -282,6 +282,15 @@ export function QuickLaunch(props: {
             <input type="number" min={0} value={total} onChange={e => setTotal(e.target.value)} />
             <small>{cbo ? 'Meta moves it between the ad sets' : active.length ? `${rs(even)} per ad set, split evenly` : 'Split evenly across the ad sets'}</small>
           </label>
+          {(() => {
+            const adv = budgetAdvice(dayTotal, active.length, costGoal(settings));
+            return adv ? (
+              <div className={adv.tone === 'warn' ? 'warn small' : 'small muted'} style={{ gridColumn: '1 / -1', margin: 0 }}>
+                <b>Budget check: </b>
+                {adv.lines.join(' ')}
+              </div>
+            ) : null;
+          })()}
           <label className="ql-field">
             <span>Language</span>
             <select value={language} onChange={e => setLanguage(e.target.value)}>

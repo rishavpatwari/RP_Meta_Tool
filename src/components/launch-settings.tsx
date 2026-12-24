@@ -106,7 +106,7 @@ export function LaunchSettingsForm({ value: st, onChange, adsetCount, brand, acc
     onChange(n);
   };
   const errs = settingsErrors(st, adsetCount);
-  const warns = settingsWarnings(st, adsetCount);
+  const warns = settingsWarnings(st);
   const cbo = st.campaign.budgetMode === 'cbo';
   const onCount = Object.values(st.ad.enhancements).filter(Boolean).length;
   const summary = {
