@@ -35,6 +35,10 @@ import { generateCopy, generateForCatalog, generateImages, suggestProductFields 
 import { LAYOUT_KEYS, SIZE_KEYS, type LayoutKey, type SizeKey } from '@/lib/creative/templates';
 import { writerLabel } from '@/lib/ai/copywriter';
 import { acceptInbox, assignInboxProduct, dismissInbox } from '@/lib/services/inbox';
+import { fetchDashboard, type DashView } from '@/lib/report/dashboard';
+import { brandAccounts } from '@/lib/report/service';
+import { withFreshness } from '@/lib/report/stored';
+import { parseRange } from '@/lib/report/metrics';
 import { checkAccountAccess } from '@/lib/report/service';
 
 /** Splits a textarea into a clean list: one item per line (commas also split for short lists). */
@@ -722,4 +726,18 @@ export async function checkMetaAccessAction(formData: FormData) {
   }
   await audit({ userId: user.id, brandId: brand.id, action: 'meta_access_check', entityType: 'ad_account', entityId: id, detail: { ok } });
   back(path, msg, ok ? 'ok' : 'err');
+}
+
+/** Dashboard Refresh: asks Meta again for this view and saves the answer. Reads only. */
+export async function refreshDashboardAction(input: { brand: string; account: string; view: string; range: string; since: string; until: string }): Promise<{ ok: boolean; error?: string; ms: number }> {
+  const t0 = Date.now();
+  const { brand } = await requireBrand(String(input.brand));
+  const accounts = await brandAccounts(brand);
+  const account = accounts.find(a => a.id === input.account) ?? null;
+  if (!account) return { ok: false, error: 'This ad account is not linked to the brand', ms: 0 };
+  const views: DashView[] = ['overview', 'campaigns', 'adsets', 'ads', 'routes', 'wastage', 'funds'];
+  const view = (views.includes(input.view as DashView) ? input.view : 'overview') as DashView;
+  const range = parseRange(String(input.range ?? ''), String(input.since ?? ''), String(input.until ?? ''));
+  const { value } = await withFreshness('refresh', () => fetchDashboard(brand, account, accounts, view, range));
+  return { ok: !value.error, error: value.error ?? undefined, ms: Date.now() - t0 };
 }

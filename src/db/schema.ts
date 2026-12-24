@@ -383,3 +383,19 @@ export const demoObjects = pgTable(
   },
   t => [index('demo_objects_account_idx').on(t.accountKey, t.kind)]
 );
+
+/**
+ * Saved copies of what Meta returned for the dashboard, so the page opens from the database
+ * at once and only a Refresh (or a stale copy) goes back to Meta. One row per question asked.
+ */
+export const metaReads = pgTable(
+  'meta_reads',
+  {
+    key: text('key').primaryKey(),
+    accountKey: text('account_key').notNull(),
+    value: jsonb('value').$type<unknown>().notNull(),
+    fetchedAt: timestamp('fetched_at', { withTimezone: true }).notNull().defaultNow(),
+    usedAt: timestamp('used_at', { withTimezone: true }).notNull().defaultNow()
+  },
+  t => [index('meta_reads_account_idx').on(t.accountKey), index('meta_reads_used_idx').on(t.usedAt)]
+);

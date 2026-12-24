@@ -1,4 +1,5 @@
 import { MetaError, type AccessReport, type AdInsight, type AdsetInsight, type DailyRow, type DatePreset, type AccountCtx, type AdsProvider, type AdSetSpec, type AdSpec, type CampaignSpec, type GeoSpec, type ReportRow, type ResolvedInterest } from './types';
+import { refreshing } from '@/lib/report/stored';
 import { metricsFromInsight, type DateRange, type Level } from '../report/metrics';
 import type { AdPlacement } from '../report/attribution';
 import { fundsFromMeta } from '../report/funds';
@@ -6,7 +7,7 @@ import { fundsFromMeta } from '../report/funds';
 import { purchasesFrom } from '../rules/wastage';
 
 const API_VERSION = process.env.META_API_VERSION || 'v23.0';
-const BASE = `https://graph.facebook.com/${API_VERSION}`;
+const BASE = process.env.META_GRAPH_URL || `https://graph.facebook.com/${API_VERSION}`;
 
 type J = Record<string, unknown>;
 
@@ -33,9 +34,11 @@ const cache = new Map<string, { at: number; value: unknown }>();
 const CACHE_MS = 60_000;
 async function cached<T>(key: string, fn: () => Promise<T>): Promise<T> {
   const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < CACHE_MS) return hit.value as T;
-  const value = await fn();
+  if (hit && !refreshing() && Date.now() - hit.at < CACHE_MS) return hit.value as Promise<T>;
+  // Keep the promise itself, so parts of one page asking the same thing share one Meta call.
+  const value = fn();
   cache.set(key, { at: Date.now(), value });
+  value.catch(() => cache.delete(key));
   if (cache.size > 200) cache.delete(cache.keys().next().value as string);
   return value;
 }

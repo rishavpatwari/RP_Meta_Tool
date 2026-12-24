@@ -1,14 +1,38 @@
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, eq, inArray, lt, sql } from 'drizzle-orm';
 import { db } from '@/db';
-import { adAccounts, assets, brandAdAccounts, brands, launches } from '@/db/schema';
+import { adAccounts, assets, brandAdAccounts, brands, launches, metaReads } from '@/db/schema';
 import { accountCtx, providerFor, readAllowed, tokenFrom, tokenShapeProblem, type ReportRow } from '@/lib/meta';
 import { attribute, type BrandKey } from './attribution';
 import { rangeDays, type DateRange, type Level } from './metrics';
+import { stored, type ReadStore } from './stored';
 
 type Brand = typeof brands.$inferSelect;
 type Account = typeof adAccounts.$inferSelect;
 
 export const NOT_MATCHED = 'none';
+
+/** Saved Meta answers live in Postgres; unused ones are dropped after two weeks. */
+const dbStore: ReadStore = {
+  async get(key) {
+    const [row] = await db.select({ value: metaReads.value, fetchedAt: metaReads.fetchedAt }).from(metaReads).where(eq(metaReads.key, key)).limit(1);
+    if (!row) return null;
+    void db.update(metaReads).set({ usedAt: new Date() }).where(eq(metaReads.key, key)).catch(() => undefined);
+    return row;
+  },
+  async put(key, accountKey, value) {
+    const now = new Date();
+    await db
+      .insert(metaReads)
+      .values({ key, accountKey, value, fetchedAt: now, usedAt: now })
+      .onConflictDoUpdate({ target: metaReads.key, set: { value: sql`excluded.value`, fetchedAt: now, usedAt: now } });
+    void db.delete(metaReads).where(lt(metaReads.usedAt, new Date(now.getTime() - 14 * 86_400_000))).catch(() => undefined);
+  }
+};
+
+/** Demo numbers are made on the spot; live answers come from the saved copy unless a refresh asks Meta again. */
+function viaStore<T>(mode: 'demo' | 'live', key: string, accountId: string, fetch: () => Promise<T>): Promise<T> {
+  return mode === 'demo' ? fetch() : stored(dbStore, `${key}|${accountId}`, accountId, fetch);
+}
 
 export async function brandAccounts(brand: Brand): Promise<Account[]> {
   return (
@@ -68,15 +92,19 @@ export type ScopedReport = {
   routes: Map<string, string>;
 };
 
+function reportVia(mode: 'demo' | 'live', acct: ReturnType<typeof accountCtx>, level: Level, range: DateRange, purchaseAction: string | null) {
+  return viaStore(mode, `r|${level}|${JSON.stringify(range)}|${purchaseAction ?? ''}`, acct.accountId, () => providerFor(mode).report(acct, { level, range, purchaseAction }));
+}
+
 export async function loadRows(brand: Brand, account: Account | null, level: Level, range: DateRange): Promise<ScopedReport> {
   const mode: 'demo' | 'live' = account && readAllowed(account) ? 'live' : 'demo';
   const provider = providerFor(mode);
   const acct = accountCtx(brand, account, mode);
   const keys = await brandKeys(mode === 'live' ? account : null);
   const [rows, campaigns, placements, known] = await Promise.all([
-    provider.report(acct, { level, range, purchaseAction: account?.purchaseAction ?? null }),
-    level === 'campaign' ? Promise.resolve(null) : provider.report(acct, { level: 'campaign', range, purchaseAction: account?.purchaseAction ?? null }),
-    provider.placements(acct),
+    reportVia(mode, acct, level, range, account?.purchaseAction ?? null),
+    level === 'campaign' ? Promise.resolve(null) : reportVia(mode, acct, 'campaign', range, account?.purchaseAction ?? null),
+    viaStore(mode, 'p', acct.accountId, () => provider.placements(acct)),
     knownCampaigns(mode === 'live' ? account : null)
   ]);
   const camps = (campaigns ?? rows).map(r => ({ id: r.id, name: r.name }));
@@ -91,17 +119,20 @@ export async function loadRows(brand: Brand, account: Account | null, level: Lev
   return { mode, account, rows, brandOf, brandNames: new Map(keys.map(k => [k.id, k.name])), routes };
 }
 
-/** Daily totals for the chart, only for campaigns in scope. */
-export async function loadDaily(brand: Brand, account: Account | null, range: DateRange, campaignIds: Set<string>) {
+/** Daily totals for the chart; pass campaignIds to keep only campaigns in scope. */
+export async function loadDaily(brand: Brand, account: Account | null, range: DateRange, campaignIds?: Set<string>) {
   const mode: 'demo' | 'live' = account && readAllowed(account) ? 'live' : 'demo';
-  const rows = await providerFor(mode).daily(accountCtx(brand, account, mode), { range, purchaseAction: account?.purchaseAction ?? null });
+  const acct = accountCtx(brand, account, mode);
+  const pa = account?.purchaseAction ?? null;
+  const rows = await viaStore(mode, `d|${JSON.stringify(range)}|${pa ?? ''}`, acct.accountId, () => providerFor(mode).daily(acct, { range, purchaseAction: pa }));
   const { since, until } = rangeDays(range);
-  return { rows: rows.filter(r => campaignIds.has(r.campaignId)), since, until };
+  return { rows: campaignIds ? rows.filter(r => campaignIds.has(r.campaignId)) : rows, since, until };
 }
 
 export async function loadFunds(brand: Brand, account: Account | null) {
   const mode: 'demo' | 'live' = account && readAllowed(account) ? 'live' : 'demo';
-  return providerFor(mode).funds(accountCtx(brand, account, mode), account?.name ?? 'Demo account');
+  const acct = accountCtx(brand, account, mode);
+  return viaStore(mode, 'f', acct.accountId, () => providerFor(mode).funds(acct, account?.name ?? 'Demo account'));
 }
 
 export async function checkAccountAccess(brand: Brand, account: Account) {

@@ -3,7 +3,10 @@ import { requireBrand } from '@/lib/auth';
 import { readAllowed, type ReportRow } from '@/lib/meta';
 import { evaluateAd, evaluateScale, normalizeRules, type Flag } from '@/lib/rules/wastage';
 import { derived, PRESETS, parseRange, rangeLabel, sumMetrics, listDays, addMetrics, emptyMetrics, type Level, type Metrics } from '@/lib/report/metrics';
-import { brandAccounts, loadDaily, loadFunds, loadRows, NOT_MATCHED, routeOf, type ScopedReport } from '@/lib/report/service';
+import { brandAccounts, NOT_MATCHED, routeOf, type ScopedReport } from '@/lib/report/service';
+import { fetchDashboard } from '@/lib/report/dashboard';
+import { STALE_MS, ageLabel, withFreshness } from '@/lib/report/stored';
+import { RefreshBar } from '@/components/refresh-bar';
 import { Bars, TrendChart } from '@/components/charts';
 import { Flash, type SearchParams } from '@/components/ui';
 
@@ -88,19 +91,13 @@ export default async function DashboardPage({ params, searchParams }: { params: 
     return scope === 'all' ? true : scope === 'none' ? b === NOT_MATCHED : b === brand.id;
   };
 
-  let error: string | null = null;
-  const safe = async <T,>(fn: () => Promise<T>, fallback: T): Promise<T> => {
-    try {
-      return await fn();
-    } catch (e) {
-      error = error ?? (e as Error).message;
-      return fallback;
-    }
-  };
-  const empty: ScopedReport = { mode: 'demo', account, rows: [], brandOf: new Map(), brandNames: new Map(), routes: new Map() };
-  const levelFor: Record<View, Level> = { overview: 'campaign', campaigns: 'campaign', adsets: 'adset', ads: 'ad', routes: 'ad', wastage: 'ad', funds: 'campaign' };
-  const main = view === 'funds' ? empty : await safe(() => loadRows(brand, account, levelFor[view], range), empty);
   const mode = account && readAllowed(account) ? 'live' : 'demo';
+  // Saved numbers open at once; the Refresh bar below asks Meta again when they are old.
+  const t0 = Date.now();
+  const { value: data, oldest } = await withFreshness('saved', () => fetchDashboard(brand, account, accounts, view, range));
+  const loadMs = Date.now() - t0;
+  const { main, sets, today, ads } = data;
+  const error = data.error;
 
   let rows = main.rows.filter(r => inScope(main, r.id));
   if (campaignId) rows = rows.filter(r => r.campaignId === campaignId);
@@ -114,18 +111,13 @@ export default async function DashboardPage({ params, searchParams }: { params: 
   let daily: Array<{ date: string; spend: number; purchases: number }> = [];
   let hints: Array<{ row: ReportRow; suggested: number; reason: string }> = [];
   let wasteRows: Array<{ row: ReportRow; flag: Flag; reason: string }> = [];
-  let funds: Array<{ name: string; f: Awaited<ReturnType<typeof loadFunds>> | null; err?: string }> = [];
+  const funds = data.funds;
   if (view === 'overview') {
     const ids = new Set(rows.map(r => r.id));
-    const d = await safe(() => loadDaily(brand, account, range, ids), { rows: [], since: '', until: '' });
+    const d = data.daily;
     const byDay = new Map<string, Metrics>();
-    for (const r of d.rows) byDay.set(r.date, addMetrics(byDay.get(r.date) ?? emptyMetrics(), r.m));
+    for (const r of d.rows) if (ids.has(r.campaignId)) byDay.set(r.date, addMetrics(byDay.get(r.date) ?? emptyMetrics(), r.m));
     daily = d.since ? listDays(d.since, d.until).map(date => ({ date, spend: byDay.get(date)?.spend ?? 0, purchases: byDay.get(date)?.purchases ?? 0 })) : [];
-    const [sets, today, ads] = await Promise.all([
-      safe(() => loadRows(brand, account, 'adset', range), empty),
-      safe(() => loadRows(brand, account, 'adset', { preset: 'today' }), empty),
-      safe(() => loadRows(brand, account, 'ad', range), empty)
-    ]);
     const todayBy = new Map(today.rows.map(r => [r.id, r.m.spend]));
     hints = sets.rows
       .filter(r => inScope(sets, r.id) && r.status === 'ACTIVE')
@@ -135,18 +127,6 @@ export default async function DashboardPage({ params, searchParams }: { params: 
     wasteRows = ads.rows.filter(r => inScope(ads, r.id)).map(r => ({ row: r, ...flagOf(r) }));
   }
   if (view === 'wastage') wasteRows = rows.map(r => ({ row: r, ...flagOf(r) }));
-  if (view === 'funds') {
-    const list = accounts.length ? accounts : [null];
-    funds = await Promise.all(
-      list.map(async a => {
-        try {
-          return { name: a?.name ?? 'Demo account', f: await loadFunds(brand, a) };
-        } catch (e) {
-          return { name: a?.name ?? 'Demo account', f: null, err: (e as Error).message };
-        }
-      })
-    );
-  }
   const band = wasteRows.filter(w => w.flag === 'band');
   const counts = { band: band.length, zinda: wasteRows.filter(w => w.flag === 'zinda').length, review: wasteRows.filter(w => w.flag === 'review').length, watching: wasteRows.filter(w => w.flag === 'watching').length };
 
@@ -193,6 +173,19 @@ export default async function DashboardPage({ params, searchParams }: { params: 
         {mode === 'live' ? `Live numbers from Meta for ${account?.name}.` : 'Demo numbers from the demo account (made up, for trying the screens).'} {rangeLabel(range)}. Flags and hints only suggest; nothing here changes an ad.
       </p>
       <Flash searchParams={searchParams} />
+      {mode === 'live' && account && (
+        <RefreshBar
+          brand={brand.slug}
+          account={account.id}
+          view={view}
+          range={'since' in range ? '' : range.preset}
+          since={'since' in range ? range.since : ''}
+          until={'since' in range ? range.until : ''}
+          age={ageLabel(oldest)}
+          stale={!oldest || Date.now() - oldest.getTime() > STALE_MS}
+          loadMs={loadMs}
+        />
+      )}
 
       <form className="row" style={{ marginBottom: 8, flexWrap: 'wrap' }}>
         <input type="hidden" name="view" value={current.view} />
