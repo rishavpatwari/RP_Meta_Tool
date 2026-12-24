@@ -1,7 +1,7 @@
 import { and, eq, inArray } from 'drizzle-orm';
 import { db } from '@/db';
 import { adAccounts, assets, brandAdAccounts, brands, launches } from '@/db/schema';
-import { accountCtx, providerFor, readAllowed, type ReportRow } from '@/lib/meta';
+import { accountCtx, providerFor, readAllowed, tokenFrom, tokenShapeProblem, type ReportRow } from '@/lib/meta';
 import { attribute, type BrandKey } from './attribution';
 import { rangeDays, type DateRange, type Level } from './metrics';
 
@@ -106,8 +106,14 @@ export async function loadFunds(brand: Brand, account: Account | null) {
 
 export async function checkAccountAccess(brand: Brand, account: Account) {
   // Reading needs only the token; live launching stays off until META_LIVE_ENABLED=1.
-  const token = account.tokenEnv ? process.env[account.tokenEnv] ?? null : null;
+  const token = tokenFrom(account.tokenEnv);
   if (!token) return { ok: false, problems: [`No token named ${account.tokenEnv || '(none)'} is on the server yet`], found: {} };
+  const shape = tokenShapeProblem(token);
+  if (shape) return { ok: false, problems: [shape], found: {} };
   const ctx = { ...accountCtx(brand, account, 'live'), token };
-  return providerFor('live').checkAccess(ctx);
+  const report = await providerFor('live').checkAccess(ctx);
+  if (!report.ok && report.problems.some(p => /invalid application id/i.test(p))) {
+    report.problems.push('Meta could not match this token to a working app. Usually the saved value is not the system user token, the app it was made for was deleted or restricted, or the service still uses an older secret version.');
+  }
+  return report;
 }

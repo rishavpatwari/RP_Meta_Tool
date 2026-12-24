@@ -60,3 +60,27 @@ gcloud run services update rp-meta-tool --region=asia-south1 --update-env-vars=M
 ```
 
 Building a live launch needs a brand admin, and the planner first asks Meta to check everything without creating anything.
+
+## If Check Meta access says "Invalid application ID (code 190)"
+
+The tool sends only the token (no app ID or app secret), so this error means Meta could not match the saved value to a working app. Run these in Terminal. None of them prints the token.
+
+1. Does the saved token work on its own?
+   ```bash
+   gcloud config set project rp-meta-tool-2026
+   gcloud secrets versions access latest --secret=META_TOKEN_MAIN | cut -c1-3   # should print EAA
+   curl -s -H "Authorization: Bearer $(gcloud secrets versions access latest --secret=META_TOKEN_MAIN)" "https://graph.facebook.com/v23.0/me?fields=id,name"
+   ```
+   A good token prints the system user's ID and name (rp-ads-tool).
+2. If step 1 shows the same error, or the first line isn't `EAA`, the saved value isn't the system user token. In Business Settings > Users > System users > rp-ads-tool > Generate new token, make a fresh one (same app, never expires, the six permissions), then save it as a new version:
+   ```bash
+   read -s -p "Paste the token, then Enter: " T; echo
+   printf %s "$T" | gcloud secrets versions add META_TOKEN_MAIN --data-file=-; unset T
+   ```
+3. Either way, point the service at the newest version (a new revision reads `latest` when it starts):
+   ```bash
+   gcloud run services update rp-meta-tool --region=asia-south1 --update-secrets=META_TOKEN_MAIN=META_TOKEN_MAIN:latest
+   ```
+4. Press **Check Meta access** again.
+
+If step 1 works but the tool still shows the error, the app the token was made for may be restricted: open it in the Meta developer site and check its status.
