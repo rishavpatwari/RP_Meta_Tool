@@ -43,6 +43,13 @@
       "when": 1798114789944,
       "tag": "0005_meta_sync",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798139930647,
+      "tag": "0006_launch_defaults",
+      "breakpoints": true
     }
   ]
 }

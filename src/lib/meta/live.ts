@@ -5,6 +5,7 @@ import type { AdPlacement } from '../report/attribution';
 import { fundsFromMeta } from '../report/funds';
 
 import { purchasesFrom } from '../rules/wastage';
+import { adsetFields, campaignFields, creativeFeatures } from '../launch/settings';
 
 const API_VERSION = process.env.META_API_VERSION || 'v23.0';
 const BASE = process.env.META_GRAPH_URL || `https://graph.facebook.com/${API_VERSION}`;
@@ -78,7 +79,6 @@ export function adsetBody(spec: AdSetSpec, acct: AccountCtx): J {
     name: spec.name.slice(0, 200),
     campaign_id: spec.campaignId,
     status: 'PAUSED',
-    daily_budget: Math.round(spec.dailyBudget * 100),
     billing_event: 'IMPRESSIONS',
     bid_strategy: 'LOWEST_COST_WITHOUT_CAP',
     optimization_goal: 'OFFSITE_CONVERSIONS',
@@ -88,29 +88,69 @@ export function adsetBody(spec: AdSetSpec, acct: AccountCtx): J {
       { event_type: 'VIEW_THROUGH', window_days: 1 }
     ]
   };
+  const cbo = spec.settings?.campaign.budgetMode === 'cbo';
+  // Under a campaign budget (CBO) the ad sets carry no budget and no strategy of their own.
+  if (!cbo) body.daily_budget = Math.round(spec.dailyBudget * 100);
+  if (spec.settings) {
+    if (cbo) delete body.bid_strategy;
+    Object.assign(body, adsetFields(spec.settings, targeting, spec.narrow ?? []));
+  } else if (spec.narrow?.length) {
+    targeting.flexible_spec = [...((targeting.flexible_spec as unknown[]) ?? []), { interests: spec.narrow }];
+  }
   if (acct.pixelId) body.promoted_object = { pixel_id: acct.pixelId, custom_event_type: 'PURCHASE' };
+  if (spec.settings?.campaign.catalogId && spec.settings.adset.productSetId) {
+    body.promoted_object = { ...(body.promoted_object as J), product_set_id: spec.settings.adset.productSetId };
+  }
   return body;
 }
 
 export function creativeBody(spec: AdSpec, acct: AccountCtx): J {
-  const oss: J = {
-    page_id: acct.pageId,
-    link_data: {
+  const cta = spec.settings?.ad.cta || spec.cta || 'ORDER_NOW';
+  const oss: J = { page_id: acct.pageId };
+  const texts = spec.texts;
+  const multi = !!spec.settings?.ad.multiText && !!texts && (texts.bodies.length > 1 || texts.titles.length > 1 || texts.descriptions.length > 1) && !spec.cards?.length;
+  let assetFeed: J | null = null;
+  if (spec.cards?.length) {
+    // Carousel: one card per image, all linking to the product page.
+    oss.link_data = {
+      link: spec.link,
+      message: spec.primaryText,
+      child_attachments: spec.cards.slice(0, 10).map(c => ({ image_hash: c.imageHash, link: spec.link, name: c.headline ?? spec.headline, description: c.description ?? spec.description, call_to_action: { type: cta, value: { link: spec.link } } })),
+      multi_share_optimized: true,
+      multi_share_end_card: false,
+      call_to_action: { type: cta, value: { link: spec.link } }
+    };
+  } else if (multi) {
+    // Several primary texts, headlines and descriptions on one ad; Meta mixes them per person.
+    assetFeed = {
+      images: [{ hash: spec.imageHash }],
+      bodies: texts!.bodies.map(text => ({ text })),
+      titles: texts!.titles.map(text => ({ text })),
+      descriptions: (texts!.descriptions.length ? texts!.descriptions : [spec.description]).filter(Boolean).map(text => ({ text })),
+      link_urls: [{ website_url: spec.link }],
+      call_to_action_types: [cta],
+      ad_formats: ['SINGLE_IMAGE'],
+      optimization_type: 'DEGREES_OF_FREEDOM'
+    };
+  } else {
+    oss.link_data = {
       image_hash: spec.imageHash,
       link: spec.link,
       message: spec.primaryText,
       name: spec.headline,
       description: spec.description,
-      call_to_action: { type: spec.cta || 'ORDER_NOW', value: { link: spec.link } }
-    }
-  };
+      call_to_action: { type: cta, value: { link: spec.link } }
+    };
+  }
   if (acct.instagramId) oss.instagram_user_id = acct.instagramId;
+  const features = spec.settings ? creativeFeatures(spec.settings) : Object.fromEntries(CREATIVE_FEATURES_OFF.map(f => [f, { enroll_status: 'OPT_OUT' }]));
   const body: J = {
     name: `${spec.name} creative`.slice(0, 100),
     object_story_spec: oss,
-    contextual_multi_ads: { enroll_status: 'OPT_OUT' },
-    degrees_of_freedom_spec: { creative_features_spec: Object.fromEntries(CREATIVE_FEATURES_OFF.map(f => [f, { enroll_status: 'OPT_OUT' }])) }
+    contextual_multi_ads: { enroll_status: spec.settings?.campaign.multiAdvertiser ? 'OPT_IN' : 'OPT_OUT' },
+    degrees_of_freedom_spec: { creative_features_spec: features }
   };
+  if (assetFeed) body.asset_feed_spec = assetFeed;
   if (spec.urlTags) body.url_tags = spec.urlTags;
   return body;
 }
@@ -371,6 +411,10 @@ export class LiveProvider implements AdsProvider {
       special_ad_categories: [],
       is_adset_budget_sharing_enabled: false
     };
+    if (spec.settings) {
+      delete body.is_adset_budget_sharing_enabled;
+      Object.assign(body, campaignFields(spec.settings));
+    }
     if (opts.validateOnly) body.execution_options = ['validate_only'];
     const r = await this.graph(acct, 'POST', `act_${acct.accountId}/campaigns`, body);
     return opts.validateOnly ? 'validated' : String(r.id);
@@ -385,10 +429,19 @@ export class LiveProvider implements AdsProvider {
 
   async createAd(acct: AccountCtx, spec: AdSpec) {
     if (!acct.pageId) throw new MetaError('No Facebook Page to run the ad from');
-    const cBody = creativeBody(spec, acct);
+    let cBody = creativeBody(spec, acct);
     let cr: J;
+    let note: string | undefined;
     try {
-      cr = await this.graph(acct, 'POST', `act_${acct.accountId}/adcreatives`, cBody);
+      try {
+        cr = await this.graph(acct, 'POST', `act_${acct.accountId}/adcreatives`, cBody);
+      } catch (e) {
+        // If Meta refuses several text options on this ad, make it with the first text instead.
+        if (!cBody.asset_feed_spec) throw e;
+        note = `Meta refused several text options (${(e as Error).message.slice(0, 120)}); this ad uses the first text`;
+        cBody = creativeBody({ ...spec, texts: undefined }, acct);
+        cr = await this.graph(acct, 'POST', `act_${acct.accountId}/adcreatives`, cBody);
+      }
     } catch (e) {
       // Some accounts refuse the creative-features field; retry once with Meta's defaults.
       if (!/creative_features_spec|degrees_of_freedom|enroll_status/i.test((e as Error).message)) throw e;
@@ -402,7 +455,29 @@ export class LiveProvider implements AdsProvider {
       creative: { creative_id: creativeId },
       status: 'PAUSED'
     });
-    return { creativeId, adId: String(ad.id) };
+    return { creativeId, adId: String(ad.id), note };
+  }
+
+  async creativeFeaturesOf(acct: AccountCtx, creativeId: string) {
+    const r = await this.graph(acct, 'GET', creativeId, { fields: 'degrees_of_freedom_spec' });
+    return (r.degrees_of_freedom_spec ?? null) as unknown;
+  }
+
+  async reachEstimate(acct: AccountCtx, spec: AdSetSpec) {
+    const body = adsetBody(spec, acct);
+    const r = (await this.graph(acct, 'GET', `act_${acct.accountId}/reachestimate`, {
+      targeting_spec: JSON.stringify(body.targeting),
+      optimization_goal: String(body.optimization_goal ?? 'OFFSITE_CONVERSIONS')
+    })) as { data?: { users_lower_bound?: number; users_upper_bound?: number } };
+    const d = r.data;
+    return d?.users_lower_bound !== undefined ? { lower: Number(d.users_lower_bound), upper: Number(d.users_upper_bound ?? d.users_lower_bound) } : null;
+  }
+
+  async searchInterests(acct: AccountCtx, q: string) {
+    const r = (await this.graph(acct, 'GET', 'search', { type: 'adinterest', q, limit: '15', locale: 'en_US' })) as {
+      data?: Array<{ id: string; name: string; audience_size_lower_bound?: number; audience_size?: number; path?: string[] }>;
+    };
+    return (r.data ?? []).map(x => ({ id: String(x.id), name: x.name, size: x.audience_size_lower_bound ?? x.audience_size ?? null, path: (x.path ?? []).join(' › ') }));
   }
 
   /** Read-only, for the sync: every campaign, ad set or ad with the fields the dashboard shows. */

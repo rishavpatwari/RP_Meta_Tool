@@ -5,6 +5,7 @@ import { adAccounts, brandAdAccounts, copyVariants, interestGroups, products } f
 import { canEdit, requireBrand } from '@/lib/auth';
 import { IN_REGION_KEYS, liveAllowed } from '@/lib/meta';
 import { QuickLaunch } from '@/components/quick-launch';
+import { normalizeSettings } from '@/lib/launch/settings';
 
 export default async function NewLaunchPage({ params }: { params: Promise<{ brand: string }> }) {
   const { brand, role } = await requireBrand((await params).brand);
@@ -45,6 +46,8 @@ export default async function NewLaunchPage({ params }: { params: Promise<{ bran
         accounts={accounts.map(({ a }) => ({ id: a.id, name: a.name, live: liveAllowed(a) }))}
         languages={brand.languages.length ? brand.languages : ['English', 'Hindi']}
         states={Object.keys(IN_REGION_KEYS).sort()}
+        defaults={normalizeSettings(brand.launchDefaults)}
+        isAdmin={role === 'admin'}
       />
     </>
   );

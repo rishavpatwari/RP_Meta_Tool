@@ -1,3 +1,4 @@
+import { normalizeSettings, settingsErrors, settingsWarnings, textOptions, type LaunchSettings } from './settings';
 import type { LaunchInput, LaunchMap, LaunchRowInput } from '@/db/schema';
 import { IN_REGION_KEYS, type GeoSpec } from '../meta/types';
 
@@ -40,6 +41,8 @@ export type PlanInterestGroup = { id: string; name: string; keywords: string[] }
 
 export type PlanContext = {
   brandCode: string;
+  /** The brand's saved launch defaults (raw; normalized here) */
+  launchDefaults?: unknown;
   products: Map<string, PlanProduct>;
   assets: PlanAsset[];
   copies: PlanCopy[];
@@ -53,6 +56,10 @@ export type PlannedAd = {
   name: string;
   asset: PlanAsset;
   copy: PlanCopy;
+  /** Carousel: every card's image in order (the first is `asset`) */
+  cards?: PlanAsset[];
+  /** Up to 5 of each text, shown together on the ad */
+  texts: { bodies: string[]; titles: string[]; descriptions: string[] };
   built: boolean;
 };
 
@@ -77,6 +84,8 @@ export type PlannedRow = {
 export type LaunchPlan = {
   campaignName: string;
   campaignErrors: string[];
+  campaignWarnings: string[];
+  settings: LaunchSettings;
   rows: PlannedRow[];
   counts: { adsets: number; ads: number; alreadyBuilt: number };
   buildable: boolean;
@@ -137,11 +146,15 @@ export function planLaunch(input: LaunchInput, ctx: PlanContext): LaunchPlan {
   const map = ctx.map ?? { adsets: {}, ads: {}, creatives: {}, images: {} };
   const campaignErrors: string[] = [];
   // Campaign names start with the brand code, so a shared ad account can still be split by brand.
+  const settings = normalizeSettings(input.settings, normalizeSettings(ctx.launchDefaults));
+  const cbo = settings.campaign.budgetMode === 'cbo';
   const typed = input.campaignName.trim();
   const campaignName = !typed || typed.toUpperCase().startsWith(`${ctx.brandCode.toUpperCase()} `) ? typed : `${ctx.brandCode} | ${typed}`;
   if (!campaignName) campaignErrors.push('Give the campaign a name');
   if (!input.rows.length) campaignErrors.push('Add at least one ad set');
   if (input.rows.length > 50) campaignErrors.push('At most 50 ad sets per launch');
+  campaignErrors.push(...settingsErrors(settings, input.rows.length));
+  const campaignWarnings = settingsWarnings(settings);
 
   const usedNames = new Set<string>();
   const rows: PlannedRow[] = input.rows.map(r => {
@@ -162,7 +175,7 @@ export function planLaunch(input: LaunchInput, ctx: PlanContext): LaunchPlan {
     if (!product.advertise) warnings.push('This product is not marked "Advertise" on the Products tab');
     const link = product.onlineUrl && /^https:\/\//.test(product.onlineUrl) ? product.onlineUrl : null;
     if (!link) errors.push('The product has no https store link (is it published on the online store?)');
-    if (!(r.dailyBudget >= 89)) errors.push('Daily budget must be at least \u20b989');
+    if (!cbo && !(r.dailyBudget >= 89)) errors.push('Daily budget must be at least \u20b989');
     if (r.ageMin < 18 || r.ageMax > 65 || r.ageMin > r.ageMax) errors.push('Age must be between 18 and 65');
     if (!(r.adsCount >= 1 && r.adsCount <= 10)) errors.push('Ads per ad set must be 1 to 10');
 
@@ -183,16 +196,25 @@ export function planLaunch(input: LaunchInput, ctx: PlanContext): LaunchPlan {
     if (!picked.length) errors.push(`No approved images for this product in ${r.language} (or without a language) yet`);
 
     const take = picked.slice(0, Math.max(0, Math.min(10, r.adsCount)));
-    const shortfall = Math.max(0, r.adsCount - take.length);
+    const carousel = settings.ad.format === 'carousel';
+    const shortfall = carousel ? 0 : Math.max(0, r.adsCount - take.length);
     if (shortfall && picked.length) warnings.push(`Only ${take.length} different approved image(s); ${shortfall} fewer ad(s) than asked. Images are never repeated in one ad set.`);
-    const ads: PlannedAd[] = copies.length
-      ? take.map((asset, i) => {
-          const key = `${r.key}#${asset.sha256.slice(0, 16)}`;
-          // The route goes in the ad name too, so Ads Manager and the dashboard can compare routes.
-          const routeTag = asset.route ? ` | R:${asset.route.slice(0, 40)}` : '';
-          return { key, n: i + 1, name: `${name} | #${i + 1}${routeTag}`, asset, copy: copies[i % copies.length], built: !!map.ads[key] };
-        })
-      : [];
+    if (carousel && take.length < 2 && picked.length) errors.push('A carousel needs at least 2 images in the folder');
+    // Several texts on one ad: every approved text for the product, up to 5 of each kind.
+    const options = (first: PlanCopy) => (settings.ad.multiText ? textOptions([first, ...copies.filter(c => c !== first)]) : textOptions([first], 1));
+    const routeTag = (a: PlanAsset) => (a.route ? ` | R:${a.route.slice(0, 40)}` : '');
+    const ads: PlannedAd[] = !copies.length
+      ? []
+      : carousel
+        ? take.length >= 2
+          ? [{ key: `${r.key}#carousel`, n: 1, name: `${name} | Carousel${routeTag(take[0])}`, asset: take[0], cards: take, copy: copies[0], texts: options(copies[0]), built: !!map.ads[`${r.key}#carousel`] }]
+          : []
+        : take.map((asset, i) => {
+            const key = `${r.key}#${asset.sha256.slice(0, 16)}`;
+            // The route goes in the ad name too, so Ads Manager and the dashboard can compare routes.
+            const copy = copies[i % copies.length];
+            return { key, n: i + 1, name: `${name} | #${i + 1}${routeTag(asset)}`, asset, copy, texts: options(copy), built: !!map.ads[key] };
+          });
 
     return {
       key: r.key, name, input: r, productTitle: product.title, link, geo, geoLabel: label, interestGroup: ig,
@@ -205,6 +227,8 @@ export function planLaunch(input: LaunchInput, ctx: PlanContext): LaunchPlan {
   return {
     campaignName,
     campaignErrors,
+    campaignWarnings,
+    settings,
     rows,
     counts: { adsets: rows.length, ads, alreadyBuilt },
     buildable: campaignErrors.length === 0 && rows.length > 0 && rows.every(r => r.errors.length === 0)

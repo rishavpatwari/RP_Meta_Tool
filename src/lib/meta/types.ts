@@ -1,3 +1,4 @@
+import type { LaunchSettings } from '@/lib/launch/settings';
 import type { DateRange, Level, Metrics } from '../report/metrics';
 import type { AdPlacement } from '../report/attribution';
 import type { AccountFunds } from '../report/funds';
@@ -26,7 +27,7 @@ export type GeoSpec = {
   pincodes: string[];
 };
 
-export type CampaignSpec = { name: string; objective: 'OUTCOME_SALES' };
+export type CampaignSpec = { name: string; objective: 'OUTCOME_SALES'; settings?: LaunchSettings };
 
 export type AdSetSpec = {
   name: string;
@@ -39,6 +40,9 @@ export type AdSetSpec = {
   gender: 'all' | 'male' | 'female';
   /** Interest ids from resolveInterests */
   interests: Array<{ id: string; name: string }>;
+  /** "Narrow further": people must also match one of these */
+  narrow?: Array<{ id: string; name: string }>;
+  settings?: LaunchSettings;
 };
 
 export type AdSpec = {
@@ -51,6 +55,11 @@ export type AdSpec = {
   headline: string;
   description: string;
   cta: string;
+  /** Extra text options (up to 5 each, the first is the same as above) */
+  texts?: { bodies: string[]; titles: string[]; descriptions: string[] };
+  /** Carousel: one card per image, in order (the first is imageHash) */
+  cards?: Array<{ imageHash: string; headline?: string; description?: string }>;
+  settings?: LaunchSettings;
 };
 
 export type DatePreset = 'today' | 'yesterday' | 'last_3d' | 'last_7d' | 'last_14d' | 'last_30d';
@@ -139,7 +148,13 @@ export interface AdsProvider {
   createCampaign(acct: AccountCtx, spec: CampaignSpec, opts?: { validateOnly?: boolean }): Promise<string>;
   createAdSet(acct: AccountCtx, spec: AdSetSpec, opts?: { validateOnly?: boolean }): Promise<string>;
   /** Makes the creative and the ad (both paused). Returns both ids. */
-  createAd(acct: AccountCtx, spec: AdSpec): Promise<{ creativeId: string; adId: string }>;
+  createAd(acct: AccountCtx, spec: AdSpec): Promise<{ creativeId: string; adId: string; note?: string }>;
+  /** Read-only: the Advantage+ creative switches Meta actually saved on a creative. */
+  creativeFeaturesOf(acct: AccountCtx, creativeId: string): Promise<unknown>;
+  /** Read-only: Meta's estimate of how many people a targeting reaches. */
+  reachEstimate(acct: AccountCtx, spec: AdSetSpec): Promise<{ lower: number; upper: number } | null>;
+  /** Read-only: Meta interests matching a word. */
+  searchInterests(acct: AccountCtx, q: string): Promise<Array<{ id: string; name: string; size: number | null; path: string }>>;
   /** Read-only: campaigns, ad sets or ads with their numbers (rows with no spend included when the object exists). */
   report(acct: AccountCtx, opts: { level: Level; range: DateRange; purchaseAction: string | null }): Promise<ReportRow[]>;
   /** Read-only: each campaign's numbers per day, for the charts. */

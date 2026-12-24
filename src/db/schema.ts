@@ -62,6 +62,8 @@ export const brands = pgTable('brands', {
   warningWords: text('warning_words').array().notNull().default([]),
   /** Wastage and scaling thresholds (see lib/rules/wastage.ts); empty = defaults. */
   adRules: jsonb('ad_rules').$type<Record<string, unknown>>().notNull().default({}),
+  /** This brand's launch defaults (lib/launch/settings.ts); empty = the tool's defaults. */
+  launchDefaults: jsonb('launch_defaults').$type<Record<string, unknown>>().notNull().default({}),
   active: boolean('active').notNull().default(true),
   createdAt: createdAt(),
   updatedAt: updatedAt()
@@ -343,6 +345,8 @@ export type LaunchInput = {
   objective: 'OUTCOME_SALES';
   urlTags: string;
   rows: LaunchRowInput[];
+  /** Every Ads Manager choice (lib/launch/settings.ts); missing = the defaults */
+  settings?: unknown;
 };
 
 /** What the build has made so far: row/ad keys to Meta ids. Saved after every object so a rerun never repeats. */

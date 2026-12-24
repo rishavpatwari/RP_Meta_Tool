@@ -4,6 +4,7 @@ import { adAccounts, assets, brands, copyVariants, interestGroups, launches, pro
 import { getStorage } from '../storage';
 import { accountCtx, providerFor, type AdsProvider, type AccountCtx } from '../meta';
 import { planLaunch, type LaunchPlan, type PlanContext } from './plan';
+import { enhancementDiff } from './settings';
 
 type Brand = typeof brands.$inferSelect;
 type Launch = typeof launches.$inferSelect;
@@ -18,6 +19,7 @@ export async function loadPlanContext(brand: Brand, map?: LaunchMap): Promise<Pl
   ]);
   return {
     brandCode: brand.code,
+    launchDefaults: brand.launchDefaults,
     products: new Map(prods.map(p => [p.id, { id: p.id, title: p.title, handle: p.handle, adCode: p.adCode, onlineUrl: p.onlineUrl, advertise: p.advertise, removed: !!p.removedAt }])),
     assets: imgs
       .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
@@ -75,7 +77,7 @@ export async function validateLaunch(brand: Brand, launch: Launch) {
   }
   if (ok) {
     try {
-      await provider.createCampaign(acct, { name: plan.campaignName, objective: 'OUTCOME_SALES' }, { validateOnly: true });
+      await provider.createCampaign(acct, { name: plan.campaignName, objective: 'OUTCOME_SALES', settings: plan.settings }, { validateOnly: true });
       log.push(line('info', 'Campaign: Meta check passed'));
     } catch (e) {
       ok = false;
@@ -84,12 +86,13 @@ export async function validateLaunch(brand: Brand, launch: Launch) {
     for (const r of plan.rows) {
       try {
         const interests = await resolveInterestsFor(provider, acct, r.interestGroup?.keywords ?? [], log);
+        const narrow = await resolveInterestsFor(provider, acct, plan.settings.adset.narrowInterests, log);
         // An existing campaign id is needed to check an ad set; before the campaign exists, the demo id stands in.
         const campaignId = launch.map.campaignId ?? (launch.mode === 'demo' ? 'demo_check' : '');
         if (campaignId) {
           await provider.createAdSet(
             acct,
-            { name: r.name, campaignId, dailyBudget: r.input.dailyBudget, geo: r.geo, ageMin: r.input.ageMin, ageMax: r.input.ageMax, gender: r.input.gender, interests },
+            { name: r.name, campaignId, dailyBudget: r.input.dailyBudget, geo: r.geo, ageMin: r.input.ageMin, ageMax: r.input.ageMax, gender: r.input.gender, interests, narrow, settings: plan.settings },
             { validateOnly: true }
           );
           log.push(line('info', `Ad set "${r.name}": Meta check passed`));
@@ -143,10 +146,11 @@ export async function buildLaunch(brand: Brand, launchId: string) {
   const log: LogLine[] = [line('info', `Build started (${launch.mode === 'live' ? 'live Meta' : 'demo account'}); everything is created paused`)];
   let failures = 0;
   let made = 0;
+  let checkedFeatures = false;
 
   try {
     if (!map.campaignId) {
-      map.campaignId = await provider.createCampaign(acct, { name: plan.campaignName, objective: 'OUTCOME_SALES' });
+      map.campaignId = await provider.createCampaign(acct, { name: plan.campaignName, objective: 'OUTCOME_SALES', settings: plan.settings });
       await saveMap();
       made++;
       log.push(line('info', `Campaign created (paused): ${map.campaignId}`));
@@ -155,7 +159,10 @@ export async function buildLaunch(brand: Brand, launchId: string) {
       try {
         if (!map.adsets[r.key]) {
           const interests = await resolveInterestsFor(provider, acct, r.interestGroup?.keywords ?? [], log);
+          const narrow = await resolveInterestsFor(provider, acct, plan.settings.adset.narrowInterests, log);
           map.adsets[r.key] = await provider.createAdSet(acct, {
+            narrow,
+            settings: plan.settings,
             name: r.name,
             campaignId: map.campaignId!,
             dailyBudget: r.input.dailyBudget,
@@ -172,20 +179,29 @@ export async function buildLaunch(brand: Brand, launchId: string) {
         for (const ad of r.ads) {
           if (map.ads[ad.key]) continue;
           try {
-            const imgKey = `${acct.accountId}:${ad.asset.sha256}`;
-            if (!map.images[imgKey]) {
-              const data = await getStorage().get(ad.asset.storageKey);
-              if (!data) throw new Error(`File for "${ad.asset.title}" is missing from storage`);
-              map.images[imgKey] = await provider.uploadImage(acct, data, ad.asset.storageKey.split('/').pop() ?? 'image.jpg');
-              await saveMap();
-              if (launch.mode === 'live') {
-                await db
-                  .update(assets)
-                  .set({ metaRefs: sql`${assets.metaRefs} || ${JSON.stringify({ [acct.accountId]: map.images[imgKey] })}::jsonb` })
-                  .where(eq(assets.id, ad.asset.id));
+            const upload = async (asset: typeof ad.asset) => {
+              const imgKey = `${acct.accountId}:${asset.sha256}`;
+              if (!map.images[imgKey]) {
+                const data = await getStorage().get(asset.storageKey);
+                if (!data) throw new Error(`File for "${asset.title}" is missing from storage`);
+                map.images[imgKey] = await provider.uploadImage(acct, data, asset.storageKey.split('/').pop() ?? 'image.jpg');
+                await saveMap();
+                if (launch.mode === 'live') {
+                  await db
+                    .update(assets)
+                    .set({ metaRefs: sql`${assets.metaRefs} || ${JSON.stringify({ [acct.accountId]: map.images[imgKey] })}::jsonb` })
+                    .where(eq(assets.id, asset.id));
+                }
               }
-            }
-            const { creativeId, adId } = await provider.createAd(acct, {
+              return map.images[imgKey];
+            };
+            const imgKey = `${acct.accountId}:${ad.asset.sha256}`;
+            await upload(ad.asset);
+            const cards = ad.cards ? await Promise.all(ad.cards.map(async (c, i) => ({ imageHash: await upload(c), headline: ad.texts.titles[i % Math.max(1, ad.texts.titles.length)] }))) : undefined;
+            const { creativeId, adId, note } = await provider.createAd(acct, {
+              texts: ad.texts,
+              cards,
+              settings: plan.settings,
               name: ad.name,
               adsetId: map.adsets[r.key],
               imageHash: map.images[imgKey],
@@ -201,6 +217,17 @@ export async function buildLaunch(brand: Brand, launchId: string) {
             await saveMap();
             made++;
             log.push(line('info', `Ad created (paused): ${ad.name}`));
+            if (note) log.push(line('warn', `Ad "${ad.name}": ${note}`));
+            // Read back the Advantage+ creative switches once per build and say where Meta differs.
+            if (!checkedFeatures) {
+              checkedFeatures = true;
+              try {
+                const diff = enhancementDiff(plan.settings, await provider.creativeFeaturesOf(acct, creativeId));
+                log.push(diff.length ? line('warn', `Advantage+ creative, read back from Meta: ${diff.join('; ')}`) : line('info', 'Advantage+ creative switches read back from Meta: as asked'));
+              } catch (e) {
+                log.push(line('warn', `Couldn't read back the Advantage+ creative switches: ${(e as Error).message}`));
+              }
+            }
           } catch (e) {
             failures++;
             log.push(line('error', `Ad "${ad.name}": ${(e as Error).message}`));

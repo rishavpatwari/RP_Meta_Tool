@@ -221,3 +221,18 @@ td.heat { text-align: center; white-space: nowrap; font-size: 11px; }
 .ql-log li.error { color: var(--err); }
 .ql-log li.warn { color: var(--warn); }
 .ql-actions { position: sticky; bottom: 0; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 12px 16px; background: #fff; border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 -4px 14px rgba(15, 23, 42, .06); }
+.ql-settings { display: grid; gap: 8px; margin-bottom: 14px; }
+.ql-sec { background: #fff; border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); overflow: hidden; }
+.ql-sec-head { width: 100%; display: grid; grid-template-columns: 110px 1fr 20px; gap: 10px; align-items: center; border: 0; border-radius: 0; padding: 11px 16px; background: #fff; text-align: left; color: var(--ink); }
+.ql-sec-head span { color: var(--muted); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ql-sec-head i { font-style: normal; color: var(--accent); font-size: 16px; }
+.ql-sec.open .ql-sec-head { background: var(--accent-soft); }
+.ql-sec-body { padding: 14px 16px; border-top: 1px solid var(--line); }
+.ql-places { display: grid; gap: 8px; margin-top: 8px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.ql-place { border: 1px solid var(--line); border-radius: 12px; padding: 10px; }
+.ql-place.on { border-color: var(--accent-line); background: #fafbff; }
+.ql-enh { display: grid; gap: 6px 14px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); margin-top: 6px; }
+.ql-search { position: relative; margin-top: 6px; }
+.ql-hits { position: absolute; z-index: 20; left: 0; right: 0; top: 100%; background: #fff; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(15, 23, 42, .12); max-height: 260px; overflow: auto; }
+.ql-hits button { display: flex; flex-direction: column; align-items: flex-start; width: 100%; border: 0; border-radius: 0; border-bottom: 1px solid var(--line-2); padding: 7px 10px; }
+.ql-hits button span { color: var(--muted); font-weight: 400; font-size: 11px; }

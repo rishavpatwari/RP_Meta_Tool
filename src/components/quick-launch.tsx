@@ -1,7 +1,9 @@
 'use client';
 
 import { useMemo, useRef, useState } from 'react';
-import { quickLaunchAction } from '@/app/quick-launch-actions';
+import { quickLaunchAction, saveLaunchDefaultsAction } from '@/app/quick-launch-actions';
+import { LaunchSettingsForm, InterestSearch } from '@/components/launch-settings';
+import type { LaunchSettings } from '@/lib/launch/settings';
 import type { QuickLaunchResult } from '@/lib/launch/quick';
 
 type Product = { id: string; title: string; image: string | null; hasLink: boolean };
@@ -10,7 +12,7 @@ type Group = { id: string; name: string; keywords: string[]; own: boolean };
 type Account = { id: string; name: string; live: boolean };
 
 type Img = { file: File; url: string; done: boolean; error?: string };
-type Row = { route: string; theme: string; images: Img[]; groupId: string; interests: string; budget: string; skip: boolean };
+type Row = { route: string; theme: string; images: Img[]; groupId: string; interests: string; budget: string; skip: boolean; reach?: string };
 
 const IMG = /\.(jpe?g|png|webp)$/i;
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '');
@@ -41,6 +43,8 @@ export function QuickLaunch(props: {
   accounts: Account[];
   languages: string[];
   states: string[];
+  defaults: LaunchSettings;
+  isAdmin: boolean;
 }) {
   const { brand, products, copies, groups, accounts, languages, states } = props;
   const [productId, setProductId] = useState(products[0]?.id ?? '');
@@ -63,6 +67,9 @@ export function QuickLaunch(props: {
   const [result, setResult] = useState<QuickLaunchResult | null>(null);
   const [confirmLive, setConfirmLive] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  const [settings, setSettings] = useState<LaunchSettings>(props.defaults);
+  const [savedNote, setSavedNote] = useState('');
+  const cbo = settings.campaign.budgetMode === 'cbo';
 
   const account = accounts.find(a => a.id === accountId);
   const live = !!account?.live;
@@ -74,9 +81,9 @@ export function QuickLaunch(props: {
   const active = rows.filter(r => !r.skip);
   const totalNum = Number(total) || 0;
   const even = active.length ? Math.floor(totalNum / active.length) : 0;
-  const budgetOf = (r: Row) => (Number(r.budget) > 0 ? Number(r.budget) : even);
-  const dayTotal = active.reduce((n, r) => n + budgetOf(r), 0);
-  const adCount = active.reduce((n, r) => n + Math.min(10, r.images.length), 0);
+  const budgetOf = (r: Row) => (cbo ? 0 : Number(r.budget) > 0 ? Number(r.budget) : even);
+  const dayTotal = cbo ? totalNum : active.reduce((n, r) => n + budgetOf(r), 0);
+  const adCount = settings.ad.format === 'carousel' ? active.filter(r => r.images.length >= 2).length : active.reduce((n, r) => n + Math.min(10, r.images.length), 0);
 
   const guessGroup = useMemo(() => {
     const list = [...groups].sort((a, b) => Number(b.own) - Number(a.own) || b.name.length - a.name.length);
@@ -156,6 +163,32 @@ export function QuickLaunch(props: {
     return errors;
   }
 
+  async function estimate() {
+    const fmt = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : `${Math.round(n / 1000)}K`);
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      if (r.skip) continue;
+      update(i, { reach: '…' });
+      const res = await fetch(`/b/${brand}/launch/reach`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          accountId,
+          settings,
+          states: where === 'states' ? pickedStates : [],
+          pincodes: where === 'pincodes' ? pincodes.split(/[\s,;]+/).filter(Boolean) : [],
+          ageMin: Number(ageMin),
+          ageMax: Number(ageMax),
+          gender,
+          interestGroupId: r.groupId && r.groupId !== '__custom' ? r.groupId : '',
+          interests: r.groupId === '__custom' ? r.interests : ''
+        })
+      }).then(x => x.json()).catch(() => ({ error: 'failed' }));
+      const j = res as { lower?: number | null; upper?: number | null; error?: string; mode?: string };
+      update(i, { reach: j.error ? 'Not available' : j.lower ? `${fmt(j.lower)}–${fmt(j.upper ?? j.lower)}${j.mode === 'demo' ? ' (demo)' : ''}` : 'Not available' });
+    }
+  }
+
   async function go(op: 'check' | 'create') {
     if (!productId) return setResult({ ok: false, message: 'Pick the product' });
     if (!active.length) return setResult({ ok: false, message: 'Drop your creatives folder first' });
@@ -186,6 +219,7 @@ export function QuickLaunch(props: {
       newCopy: writing ? { primaryText: newText, headline: newHeadline } : undefined,
       confirmLive,
       launchId: prevLaunch,
+      settings: cbo ? { ...settings, campaign: { ...settings.campaign, campaignBudget: totalNum } } : settings,
       rows: rows.map(r => ({ route: r.route, budget: Number(r.budget) || undefined, interestGroupId: r.groupId, interests: r.interests, skip: r.skip }))
     }).catch(e => ({ ok: false, message: (e as Error).message }) as QuickLaunchResult);
     setBusy('');
@@ -214,9 +248,9 @@ export function QuickLaunch(props: {
             </select>
           </label>
           <label className="ql-field">
-            <span>Total daily budget (₹)</span>
+            <span>{cbo ? 'Campaign daily budget (₹, CBO)' : 'Total daily budget (₹)'}</span>
             <input type="number" min={0} value={total} onChange={e => setTotal(e.target.value)} />
-            <small>{active.length ? `${rs(even)} per ad set, split evenly` : 'Split evenly across the ad sets'}</small>
+            <small>{cbo ? 'Meta moves it between the ad sets' : active.length ? `${rs(even)} per ad set, split evenly` : 'Split evenly across the ad sets'}</small>
           </label>
           <label className="ql-field">
             <span>Language</span>
@@ -275,6 +309,14 @@ export function QuickLaunch(props: {
         {!writing && <p className="small muted ql-copytext">{productCopies.find(c => c.id === activeCopy)?.primaryText.slice(0, 220)}</p>}
       </div>
 
+      <LaunchSettingsForm value={settings} onChange={setSettings} adsetCount={Math.max(1, active.length)} brand={brand} accountId={accountId} />
+      {props.isAdmin && (
+        <p className="small" style={{ margin: '-6px 0 12px' }}>
+          <button type="button" className="small" onClick={async () => { const r = await saveLaunchDefaultsAction(brand, settings); setSavedNote(r.message); }}>Save these settings as this brand&apos;s defaults</button>{' '}
+          <span className="muted">{savedNote}</span>
+        </p>
+      )}
+
       <div
         className={`ql-drop${dragging ? ' over' : ''}`}
         onDragOver={e => { e.preventDefault(); setDragging(true); }}
@@ -299,7 +341,10 @@ export function QuickLaunch(props: {
         <div className="panel flush">
           <div className="ql-head">
             <b>{active.length} ad sets · {adCount} ads · {rs(dayTotal)} a day</b>
-            <button type="button" className="small" onClick={() => setRows([])}>Clear</button>
+            <span className="row">
+              <button type="button" className="small" onClick={estimate}>Estimate audience sizes</button>
+              <button type="button" className="small" onClick={() => setRows([])}>Clear</button>
+            </span>
           </div>
           <div className="tablewrap">
             <table className="ql-table">
@@ -309,7 +354,8 @@ export function QuickLaunch(props: {
                   <th>Ad set (folder)</th>
                   <th>Ads</th>
                   <th>Interests</th>
-                  <th style={{ width: 110 }}>Budget ₹/day</th>
+                  <th>Audience</th>
+                  {!cbo && <th style={{ width: 110 }}>Budget ₹/day</th>}
                 </tr>
               </thead>
               <tbody>
@@ -345,14 +391,20 @@ export function QuickLaunch(props: {
                           <option value="__custom">Type my own…</option>
                         </select>
                         {r.groupId === '__custom' ? (
-                          <input value={r.interests} onChange={e => update(i, { interests: e.target.value })} placeholder="Gym, Physical fitness, Protein" />
+                          <>
+                            <input value={r.interests} onChange={e => update(i, { interests: e.target.value })} placeholder="Gym, Physical fitness, Protein" />
+                            <InterestSearch brand={brand} accountId={accountId} onPick={n => update(i, { interests: [r.interests, n].filter(Boolean).join(', ') })} />
+                          </>
                         ) : (
                           <div className="small muted">{g ? g.keywords.join(', ') || 'Broad' : 'Broad'}</div>
                         )}
                       </td>
-                      <td>
-                        <input type="number" min={0} value={r.budget} placeholder={String(even)} onChange={e => update(i, { budget: e.target.value })} />
-                      </td>
+                      <td className="small" style={{ whiteSpace: 'nowrap' }}>{r.reach ?? <span className="muted">-</span>}</td>
+                      {!cbo && (
+                        <td>
+                          <input type="number" min={0} value={r.budget} placeholder={String(even)} onChange={e => update(i, { budget: e.target.value })} />
+                        </td>
+                      )}
                     </tr>
                   );
                 })}

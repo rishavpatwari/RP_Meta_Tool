@@ -45,6 +45,7 @@ export default async function LaunchPage({ params, searchParams }: { params: Pro
       </p>
       <Flash searchParams={searchParams} />
       {plan.campaignErrors.map(e => <div key={e} className="flash err">{e}</div>)}
+      {plan.campaignWarnings.map(w => <div key={w} className="warn">{w}</div>)}
 
       <form action={launchAction}>
         <input type="hidden" name="brand" value={brand.slug} />

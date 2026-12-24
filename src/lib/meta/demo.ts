@@ -1,7 +1,9 @@
+import { adsetBody, creativeBody } from './live';
+import { campaignFields } from '../launch/settings';
 import crypto from 'node:crypto';
 import { and, eq, inArray } from 'drizzle-orm';
 import { db } from '@/db';
-import { demoObjects } from '@/db/schema';
+import { interestGroups, demoObjects } from '@/db/schema';
 import { MetaError, type BreakdownKind, type BreakdownRow, type AccessReport, type AdInsight, type AdsetInsight, type DailyRow, type DatePreset, type AccountCtx, type AdsProvider, type AdSetSpec, type AdSpec, type CampaignSpec, type ReportRow, type ResolvedInterest } from './types';
 import { addMetrics, emptyMetrics, listDays, rangeDays, type DateRange, type Level, type Metrics } from '../report/metrics';
 import type { AdPlacement } from '../report/attribution';
@@ -204,15 +206,18 @@ export class DemoProvider implements AdsProvider {
   async createCampaign(acct: AccountCtx, spec: CampaignSpec, opts: { validateOnly?: boolean } = {}) {
     if (!spec.name.trim()) throw new MetaError('Campaign name is empty');
     this.failIf(spec.name);
+    if (spec.settings?.campaign.budgetMode === 'cbo' && !(spec.settings.campaign.campaignBudget >= 89)) throw new MetaError('Campaign budget is below Meta\u2019s usual minimum');
     if (opts.validateOnly) return 'validated';
     const id = this.id('camp');
-    await db.insert(demoObjects).values({ id, accountKey: acct.accountId, kind: 'campaign', name: spec.name, payload: { objective: spec.objective } });
+    // The demo keeps exactly what would be sent to Meta, so it doubles as a preview.
+    const sent = spec.settings ? campaignFields(spec.settings) : {};
+    await db.insert(demoObjects).values({ id, accountKey: acct.accountId, kind: 'campaign', name: spec.name, payload: { objective: spec.objective, sent } });
     return id;
   }
 
   async createAdSet(acct: AccountCtx, spec: AdSetSpec, opts: { validateOnly?: boolean } = {}) {
     this.failIf(spec.name);
-    if (spec.dailyBudget < 89) throw new MetaError(`Daily budget \u20b9${spec.dailyBudget} is below Meta's usual minimum for India (about \u20b989)`);
+    if (spec.settings?.campaign.budgetMode !== 'cbo' && spec.dailyBudget < 89) throw new MetaError(`Daily budget \u20b9${spec.dailyBudget} is below Meta's usual minimum for India (about \u20b989)`);
     if (!spec.geo.countries.length && !spec.geo.regions.length && !spec.geo.pincodes.length) throw new MetaError('No location to target');
     if (spec.ageMin < 18 || spec.ageMax > 65 || spec.ageMin > spec.ageMax) throw new MetaError('Age range must be 18 to 65');
     if (opts.validateOnly) return 'validated';
@@ -223,7 +228,7 @@ export class DemoProvider implements AdsProvider {
       kind: 'adset',
       parentId: spec.campaignId,
       name: spec.name,
-      payload: { dailyBudget: spec.dailyBudget, geo: spec.geo, age: [spec.ageMin, spec.ageMax], gender: spec.gender, interests: spec.interests.map(i => i.name) }
+      payload: { dailyBudget: spec.settings?.campaign.budgetMode === 'cbo' ? null : spec.dailyBudget, geo: spec.geo, age: [spec.ageMin, spec.ageMax], gender: spec.gender, interests: spec.interests.map(i => i.name), sent: adsetBody(spec, acct) }
     });
     return id;
   }
@@ -241,11 +246,40 @@ export class DemoProvider implements AdsProvider {
         kind: 'creative',
         parentId: spec.adsetId,
         name: `${spec.name} creative`,
-        payload: { imageHash: spec.imageHash, link: spec.link, urlTags: spec.urlTags, primaryText: spec.primaryText, headline: spec.headline, description: spec.description, cta: spec.cta, pageId: acct.pageId, instagramId: acct.instagramId }
+        payload: { imageHash: spec.imageHash, link: spec.link, urlTags: spec.urlTags, primaryText: spec.primaryText, headline: spec.headline, description: spec.description, cta: spec.cta, pageId: acct.pageId, instagramId: acct.instagramId, sent: creativeBody(spec, acct) }
       },
       { id: adId, accountKey: acct.accountId, kind: 'ad', parentId: spec.adsetId, name: spec.name, payload: { creativeId } }
     ]);
     return { creativeId, adId };
+  }
+
+  async creativeFeaturesOf(_acct: AccountCtx, creativeId: string) {
+    const [o] = await db.select().from(demoObjects).where(eq(demoObjects.id, creativeId)).limit(1);
+    const sent = (o?.payload as { sent?: { degrees_of_freedom_spec?: unknown } } | undefined)?.sent;
+    return sent?.degrees_of_freedom_spec ?? null;
+  }
+
+  async reachEstimate(_acct: AccountCtx, spec: AdSetSpec) {
+    // A steady made-up size: all India ~ 400M, each state ~ 8-40M, pincodes ~ 40k each, narrowed by age and interests.
+    const seed = (t: string) => crypto.createHash('md5').update(t).digest().readUInt32BE(0) / 0xffffffff;
+    let base = spec.geo.pincodes.length ? spec.geo.pincodes.length * 40_000 : spec.geo.regions.length ? spec.geo.regions.reduce((n, r) => n + 8_000_000 + seed(r) * 32_000_000, 0) : 400_000_000;
+    base *= Math.max(0.1, (spec.ageMax - spec.ageMin) / 47);
+    if (spec.gender !== 'all') base *= 0.5;
+    if (spec.interests.length) base *= Math.min(0.6, 0.08 + spec.interests.length * 0.06);
+    if (spec.narrow?.length) base *= 0.35;
+    if (spec.settings?.adset.advantageAudience) base = Math.max(base, 300_000_000);
+    const lower = Math.round(base * 0.85 / 1000) * 1000;
+    return { lower, upper: Math.round(base * 1.15 / 1000) * 1000 };
+  }
+
+  async searchInterests(_acct: AccountCtx, q: string) {
+    const groups = await db.select({ keywords: interestGroups.keywords }).from(interestGroups);
+    const words = Array.from(new Set(groups.flatMap(g => g.keywords)));
+    const k = q.trim().toLowerCase();
+    return words
+      .filter(w => w.toLowerCase().includes(k))
+      .slice(0, 15)
+      .map(w => ({ id: `demo_${crypto.createHash('md5').update(w).digest('hex').slice(0, 10)}`, name: w, size: Math.round(5_000_000 + (crypto.createHash('md5').update(w).digest().readUInt32BE(0) % 80_000_000)), path: 'Interests (demo)' }));
   }
 
   /** Made-up but steady numbers for the demo objects, so every wastage state can be seen. */

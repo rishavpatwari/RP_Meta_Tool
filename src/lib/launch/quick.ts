@@ -7,6 +7,7 @@ import { liveAllowed } from '@/lib/meta';
 import { canTransition } from '@/lib/status';
 import { audit } from '@/lib/audit';
 import { buildLaunch, planFor, validateLaunch } from '@/lib/launch/run';
+import { normalizeSettings } from '@/lib/launch/settings';
 
 const Payload = z.object({
   brand: z.string(),
@@ -26,6 +27,8 @@ const Payload = z.object({
   confirmLive: z.boolean().optional().default(false),
   /** The launch a previous Check saved; Create reuses it instead of starting another. */
   launchId: z.string().optional().default(''),
+  /** Every Ads Manager choice; missing parts fall back to the brand's defaults */
+  settings: z.unknown().optional(),
   rows: z
     .array(
       z.object({
@@ -166,7 +169,11 @@ export async function runQuickLaunch(
   }));
 
   const today = new Date().toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short' });
+  const settings = normalizeSettings(p.settings ?? {}, normalizeSettings(brand.launchDefaults));
+  // Under a campaign budget (CBO) the total is the campaign's budget.
+  if (settings.campaign.budgetMode === 'cbo' && !(settings.campaign.campaignBudget > 0)) settings.campaign.campaignBudget = p.totalBudget;
   const input = {
+    settings,
     campaignName: p.campaignName.trim() || `${brand.code} | ${today} | Launch`,
     objective: 'OUTCOME_SALES' as const,
     urlTags: 'utm_source=facebook&utm_medium=paid&utm_campaign={{campaign.id}}&utm_term={{adset.id}}&utm_content={{ad.id}}',
@@ -188,6 +195,7 @@ export async function runQuickLaunch(
   // The plan's own problems (no copy, no store link, budget too low…), named per ad set.
   const plan = await planFor(brand, after ?? launch);
   for (const e of plan.campaignErrors) log.push({ level: 'error', text: e });
+  for (const w of plan.campaignWarnings) log.push({ level: 'warn', text: w });
   for (const r of plan.rows) {
     const theme = r.input.route ?? r.name;
     for (const e of r.errors) log.push({ level: 'error', text: `${theme}: ${e}` });

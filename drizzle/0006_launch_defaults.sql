@@ -1,0 +1,1 @@
+ALTER TABLE "brands" ADD COLUMN "launch_defaults" jsonb DEFAULT '{}'::jsonb NOT NULL;
