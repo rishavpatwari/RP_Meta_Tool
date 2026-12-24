@@ -3,7 +3,7 @@ import { and, asc, eq, isNull, or } from 'drizzle-orm';
 import { db } from '@/db';
 import { adAccounts, brandAdAccounts, brandMembers, brands, interestGroups, users, BRAND_ROLES } from '@/db/schema';
 import { requireBrand, canEdit } from '@/lib/auth';
-import { addInterestGroupAction, checkMetaAccessAction, linkAdAccountAction, saveBrandSettingsAction, saveRulesAction, setMemberAction } from '@/app/actions';
+import { addInterestGroupAction, addInterestGroupsBulkAction, checkMetaAccessAction, linkAdAccountAction, saveBrandSettingsAction, saveRulesAction, setMemberAction } from '@/app/actions';
 import { normalizeRules } from '@/lib/rules/wastage';
 import { liveAllowed } from '@/lib/meta';
 import { Flash, type SearchParams } from '@/components/ui';
@@ -218,6 +218,15 @@ export default async function SettingsPage({ params, searchParams }: { params: P
             <label>Notes</label>
             <input type="text" name="notes" />
             <p><button>Add group</button></p>
+          </form>
+        )}
+        {canEdit(role) && (
+          <form action={addInterestGroupsBulkAction} style={{ marginTop: 12 }}>
+            <input type="hidden" name="brand" value={brand.slug} />
+            <label>Add many at once: one group per line, as Name: interest, interest</label>
+            <textarea name="bulk" rows={6} placeholder={'Fitness: Physical fitness, Gym, Bodybuilding\nHealthy cooking: Healthy diet, Whole grains, Recipes'} />
+            <p className="small muted">A name that already exists for {brand.name} gets its interests replaced. Validate in a launch shows which Meta interest each word matched.</p>
+            <p><button>Add groups</button></p>
           </form>
         )}
       </div>

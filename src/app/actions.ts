@@ -2,7 +2,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNull, or } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '@/db';
 import {
@@ -398,6 +398,41 @@ export async function addInterestGroupAction(formData: FormData) {
   back(path, 'Interest group added');
 }
 
+export async function addInterestGroupsBulkAction(formData: FormData) {
+  const { user, brand, role } = await requireBrand(str(formData.get('brand')));
+  const path = `/b/${brand.slug}/settings`;
+  if (!canEdit(role)) back(path, 'Your role can only view', 'err');
+  // One group per line: "Group name: interest, interest, interest"
+  const parsed = lines(formData.get('bulk'))
+    .map(l => {
+      const i = l.indexOf(':');
+      if (i < 1) return null;
+      const name = l.slice(0, i).trim().slice(0, 120);
+      const keywords = l.slice(i + 1).split(',').map(k => k.trim()).filter(Boolean).slice(0, 25);
+      return name ? { name, keywords } : null;
+    })
+    .filter((g): g is { name: string; keywords: string[] } => !!g)
+    .slice(0, 100);
+  if (!parsed.length) back(path, 'Write one group per line as "Name: interest, interest"', 'err');
+  const existing = await db.select({ id: interestGroups.id, name: interestGroups.name }).from(interestGroups).where(eq(interestGroups.brandId, brand.id));
+  const byName = new Map(existing.map(g => [g.name.toLowerCase(), g.id]));
+  let added = 0;
+  let updated = 0;
+  for (const g of parsed) {
+    const id = byName.get(g.name.toLowerCase());
+    if (id) {
+      await db.update(interestGroups).set({ keywords: g.keywords, active: true }).where(eq(interestGroups.id, id));
+      updated++;
+    } else {
+      await db.insert(interestGroups).values({ brandId: brand.id, name: g.name, keywords: g.keywords });
+      added++;
+    }
+  }
+  await audit({ userId: user.id, brandId: brand.id, action: 'interest_group_bulk', entityType: 'interest_group', detail: { added, updated } });
+  revalidatePath(path);
+  back(path, `${added} interest group(s) added${updated ? `, ${updated} updated` : ''}`);
+}
+
 export async function setMemberAction(formData: FormData) {
   const admin = await requireAdmin();
   const { brand } = await requireBrand(str(formData.get('brand')));
@@ -520,6 +555,7 @@ export async function launchAction(formData: FormData) {
     const last = rows.at(-1);
     rows = [...rows, { ...(last ?? newRow('x')), key: crypto.randomUUID().replace(/-/g, '').slice(0, 8) }];
   }
+  let groupNote = '';
   if (op === 'groups') {
     const productId = str(formData.get('gProduct'));
     const language = str(formData.get('gLanguage')) || 'English';
@@ -541,6 +577,28 @@ export async function launchAction(formData: FormData) {
     for (const name of names) {
       if (have.has(name)) continue;
       rows.push({ ...template, key: crypto.randomUUID().replace(/-/g, '').slice(0, 8), productId, language, route: name, adsCount: counts.get(name) ?? 4, dailyBudget: per });
+    }
+    // Optional: interest group names, one per line, in ad set order (line 1 → first group)
+    const wanted = lines(formData.get('gInterests'));
+    if (wanted.length) {
+      const groups = await db
+        .select({ id: interestGroups.id, name: interestGroups.name, brandId: interestGroups.brandId })
+        .from(interestGroups)
+        .where(and(eq(interestGroups.active, true), or(isNull(interestGroups.brandId), eq(interestGroups.brandId, brand.id))));
+      const find = (n: string) => {
+        const k = n.replace(/^\s*\d+[.)]\s*/, '').trim().toLowerCase();
+        return groups.filter(g => g.name.toLowerCase() === k).sort((a, b) => Number(!!b.brandId) - Number(!!a.brandId))[0];
+      };
+      const unknown: string[] = [];
+      const ordered = rows.filter(r => r.productId === productId && r.route && counts.has(r.route)).sort((a, b) => a.route!.localeCompare(b.route!, undefined, { numeric: true }));
+      ordered.forEach((r, i) => {
+        if (!wanted[i]) return;
+        const g = find(wanted[i]);
+        if (g) r.interestGroupId = g.id;
+        else unknown.push(wanted[i]);
+      });
+      if (unknown.length) groupNote = `No interest group named: ${unknown.slice(0, 5).join(', ')}${unknown.length > 5 ? '…' : ''}. Add them in Settings, or pick from each ad set's list.`;
+      else if (wanted.length !== ordered.length) groupNote = `${wanted.length} interest group(s) for ${ordered.length} ad sets; the rest keep the first ad set's.`;
     }
     if (Number.isFinite(total) && total > 0) rows = rows.map(r => (r.productId === productId ? { ...r, dailyBudget: per } : r));
   }
@@ -585,7 +643,7 @@ export async function launchAction(formData: FormData) {
     back(path, msg);
   }
   revalidatePath(path);
-  back(path, op === 'add' ? 'Ad set added' : op === 'groups' ? `${rows.length} ad set(s) in the plan, one per group` : op.startsWith('remove:') ? 'Ad set removed' : 'Saved');
+  back(path, op === 'add' ? 'Ad set added' : op === 'groups' ? `${rows.length} ad set(s) in the plan, one per group${groupNote ? `. ${groupNote}` : ''}` : op.startsWith('remove:') ? 'Ad set removed' : 'Saved');
 }
 
 export async function saveRulesAction(formData: FormData) {

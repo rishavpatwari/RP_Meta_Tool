@@ -54,6 +54,8 @@ async function resolveInterestsFor(provider: AdsProvider, acct: AccountCtx, keyw
   const res = await provider.resolveInterests(acct, keywords);
   const missing = res.filter(r => !r.id).map(r => r.keyword);
   if (missing.length) log.push(line('warn', `Interests Meta didn't find (left out): ${missing.join(', ')}`));
+  const swapped = res.filter(r => r.id && r.name && r.name.toLowerCase() !== r.keyword.toLowerCase());
+  if (swapped.length) log.push(line('warn', `Closest Meta interest used: ${swapped.map(r => `${r.keyword} → ${r.name}`).join('; ')}`));
   return res.filter(r => r.id).map(r => ({ id: r.id!, name: r.name ?? r.keyword }));
 }
 

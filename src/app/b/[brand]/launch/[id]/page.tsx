@@ -160,7 +160,7 @@ export default async function LaunchPage({ params, searchParams }: { params: Pro
             <div className="panel">
               <h3>Fill from image groups</h3>
               <p className="small muted">
-                Makes one ad set for every group of approved images of this product (set the group when you upload on the Assets page). Each ad set gets as many ads as its group has images, and copies the targeting of the last ad set above. The total budget is split evenly.
+                Makes one ad set for every group of approved images of this product (set the group when you upload on the Assets page). Each ad set gets as many ads as its group has images, and copies the location, age and gender of the last ad set above. Use the list below to give each ad set its own interest group, or pick one in each ad set afterwards. The total budget is split evenly.
               </p>
               <div className="row">
                 <div style={{ flex: 3 }}>
@@ -181,6 +181,8 @@ export default async function LaunchPage({ params, searchParams }: { params: Pro
                   <input type="number" name="gBudget" min={0} step={1} placeholder="e.g. 2500" />
                 </div>
               </div>
+              <label>Interest group for each ad set (optional): one name per line, line 1 for the first group, line 2 for the second</label>
+              <textarea name="gInterests" rows={5} placeholder={'Fitness\nHealthy cooking\nDiabetes care'} />
             </div>
           )}
           {editable && (
